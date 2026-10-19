@@ -435,7 +435,7 @@ html[data-hide-hint] .viewport-controls-hint { display: none; }
 .vp-btn:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 2px; }
 
 /* Viewport overlays keep to the visible part of the view. */
-.drop-hint { right: var(--view-right); }
+.start-page { right: var(--view-right); }
 .gpu-warning { left: calc((100% - var(--view-right)) / 2); }
 /* The mesh check popup drops from the checkmark button, under the toolbar. */
 .mesh-diagnostics,

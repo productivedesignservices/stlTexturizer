@@ -40,7 +40,8 @@ import { getScaleReferenceLengths, scaleMmToRelative } from './mapping.js';
 import { QuantizedPointMap } from './meshIndex.js';
 import { APP_VERSION } from './version.js';
 import { setDownloadSink, getDownloadSink } from './exporter.js';
-import { initPersonal, askResume } from './personal.js';
+import { initPersonal } from './personal.js';
+import { initStartPage, hideStartPage, rememberProject } from './startPage.js';
 import { initVariants, chipReorder } from './variants.js';
 import { setPreviewColors } from './previewMaterial.js';
 import { classifyUntextured } from './colorBake.js';
@@ -352,7 +353,6 @@ let activeDiagHighlight = null; // which highlight is showing: 'openEdges'|'nonM
 const canvas         = document.getElementById('viewport');
 const brushCursorEl  = document.getElementById('brush-cursor');
 const dropZone       = document.getElementById('drop-zone');
-const dropHint       = document.getElementById('drop-hint');
 const MODEL_FILE_RE  = /\.(stl|obj|3mf|step|stp)$/i;
 const stlFileInput   = document.getElementById('stl-file-input');
 const textureInput   = document.getElementById('texture-file-input');
@@ -1233,8 +1233,8 @@ showWelcomeIfNeeded();
 scaleUVal.value = fmtScaleVal(posToScale(parseFloat(scaleUSlider.value)));
 scaleVVal.value = fmtScaleVal(posToScale(parseFloat(scaleVSlider.value)));
 
-// Load geometry immediately — don't wait for textures
-loadDefaultCube();
+// No model yet: the start page (js/startPage.js, set up further down) offers recent projects,
+// opening a file, or New project (the cube).
 
 // Restore the map from the last session: a texture from the user's library if the browser still has
 // it, else the preset, else the default. If the user had ANY map active last session (preset or a
@@ -1526,7 +1526,7 @@ function _showSponsorOverlay() {
 
 function wireEvents() {
   // ── Model loading ──
-  stlFileInput.addEventListener('change', (e) => {
+  const onPicked = (e) => {
     const file = e.target.files[0];
     if (!file) return;
     e.target.value = '';
@@ -1534,7 +1534,9 @@ function wireEvents() {
     if (/\.bumpmesh$/i.test(file.name)) { importProject(file).catch(err => alert(t('alerts.importFailed', { msg: err.message }))); return; }
     if (!MODEL_FILE_RE.test(file.name)) { alert(t('alerts.unsupportedModelType', { name: file.name })); return; }
     handleModelFile(file);
-  });
+  };
+  stlFileInput.addEventListener('change', onPicked);
+  document.getElementById('start-file-input').addEventListener('change', onPicked);   // start page: project or model
 
   // Drag & drop on the viewport section
   // With a project loaded, a drag offers two boxes: add the file to the project, or open it as a new one.
@@ -3688,7 +3690,7 @@ function loadDefaultCube() {
   checkAmplitudeWarning();
 
   loadGeometry(geo);
-  dropHint.classList.add('hidden');
+  hideStartPage();
 
   // Reset displacement preview
   if (dispPreviewGeometry) { dispPreviewGeometry.dispose(); dispPreviewGeometry = null; }
@@ -3969,7 +3971,7 @@ async function handleModelFile(file, stepSettings = null) {
     // currentGeometry (not the destructured `geometry`) since the input-clean
     // pass above may have replaced it with a regularized copy.
     loadGeometry(currentGeometry);
-    dropHint.classList.add('hidden');
+    hideStartPage();
 
     // Reset displacement preview for the new mesh
     if (dispPreviewGeometry) { dispPreviewGeometry.dispose(); dispPreviewGeometry = null; }
@@ -6164,22 +6166,20 @@ async function _restoreSessionVariants(rec) {
   });
 }
 
-async function _offerResumeSession() {
-  let rec;
-  try { rec = await _sessionKv('readonly', s => s.get('last')); } catch { return; }
-  if (!rec || !rec.zip || _userModelLoaded) return;
-  const when = new Date(rec.time).toLocaleString();
-  if (await askResume(rec.name || 'model', when, rec.thumb)) {
-    try {
-      await importProject(new File([rec.zip], (rec.name || 'session') + '.bumpmesh'), { mode: 'all' });
-      await _restoreSessionVariants(rec);
-      let data = null;
-      try { data = JSON.parse(strFromU8(unzipSync(rec.zip, { filter: f => f.name === 'settings.json' })['settings.json'])); } catch { /* none */ }
-      for (const fn of _sessionRestoredHooks) await fn(data);
-    } catch (err) { alert(t('alerts.importFailed', { msg: err.message })); }
-  } else {
-    try { await _sessionKv('readwrite', s => s.delete('last')); } catch { /* ignore */ }
-  }
+/** The last session's work (for the start page), or null. */
+async function _lastSession() {
+  const rec = await _sessionKv('readonly', s => s.get('last'));
+  return rec && rec.zip ? rec : null;
+}
+
+async function _resumeSession() {
+  const rec = await _lastSession();
+  if (!rec) return;
+  await importProject(new File([rec.zip], (rec.name || 'session') + '.bumpmesh'), { mode: 'all', session: true });
+  await _restoreSessionVariants(rec);
+  let data = null;
+  try { data = JSON.parse(strFromU8(unzipSync(rec.zip, { filter: f => f.name === 'settings.json' })['settings.json'])); } catch { /* none */ }
+  for (const fn of _sessionRestoredHooks) await fn(data);
 }
 window.addEventListener('pointerup', _scheduleSessionSave);   // paint strokes
 document.addEventListener('visibilitychange', () => {
@@ -6350,6 +6350,7 @@ exportGoBtn.addEventListener('click', async () => {
     const zipped = await _buildProjectZip(exportModelChk.checked, exportTextureChk.checked);
     _downloadBlob(new Blob([zipped], { type: 'application/octet-stream' }),
                   (currentStlName || 'bumpmesh') + '.bumpmesh');
+    if (exportModelChk.checked) rememberProject({ name: currentStlName || 'bumpmesh', zip: zipped, thumb: _sessionThumb() });
   } catch (err) {
     alert(t('alerts.exportFailed', { msg: err.message }));
   }
@@ -6555,7 +6556,8 @@ async function importProject(file, opts = {}) {
   // ask. The prompt runs BEFORE we touch any state, so dismissing it is a no-op.
   let loadMode = 'settings';
   if (hasModel) {
-    const choice = opts.mode || await promptLoadMode(); // opts.mode: 'all' | 'settings' skips the question
+    // opts.mode: 'all' | 'settings' skips the question; with none of the user's models open there's nothing to keep.
+    const choice = opts.mode || (_userModelLoaded && currentGeometry ? await promptLoadMode() : 'all');
     if (choice === null) return; // dialog dismissed → load nothing
     loadMode = choice;
   }
@@ -6634,7 +6636,15 @@ async function importProject(file, opts = {}) {
   if (loadMode === 'all') {
     _restoreProjectModels(unzipped, data);
     _stackLayout = data?.stack || null;
+    if (!opts.session) _noteRecentProject(file.name, bytes);
   }
+}
+
+/** A project was opened: list it on the start page, with a picture once the view has settled. */
+function _noteRecentProject(fileName, zip) {
+  const name = fileName.replace(/\.bumpmesh$/i, '');
+  rememberProject({ name, zip });
+  setTimeout(() => { if (currentGeometry) rememberProject({ name, thumb: _sessionThumb() }, { onlyThumb: true }); }, 1500);
 }
 
 /** The variant tabs saved in a project (replacing the current ones); none saved leaves the current tabs. */
@@ -7278,7 +7288,19 @@ function _restoreProjectModels(unzipped, data) {
 }
 
 // ── Personal edition (js/personal.js): unified Export, local files, colours ──
-_offerResumeSession();   // its popup styles come from initPersonal, which injects them synchronously
+initStartPage({
+  newProject: () => {
+    _models.items = [];
+    _models.activeId = null;
+    _stackLayout = null;
+    loadDefaultCube();
+    _renderModelBar();
+  },
+  openFile: (file) => importProject(file, { mode: 'all' }),
+  lastSession: _lastSession,
+  resumeSession: _resumeSession,
+  forgetSession: () => _sessionKv('readwrite', s => s.delete('last')),
+});
 initPersonal({
   t,
   importProject,
@@ -7298,6 +7320,7 @@ initPersonal({
     return out;
   },
   showSponsorOverlay: _showSponsorOverlay,
+  thumb: _sessionThumb,   // a small picture of the 3D view (recent projects on the start page)
   modelName: () => currentStlName,
   scaleV: () => settings.scaleV,   // stack view: texture tile height (mm) it reports per part
   // Stack view: a snapshot (null = the live settings) with every layer's Scale V set to `v`, for trying a tile height.

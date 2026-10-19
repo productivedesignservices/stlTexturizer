@@ -238,15 +238,32 @@
           <div class="drop-box" data-drop="add"><strong>Add to project</strong><span>Keeps all the current settings and variants</span></div>
           <div class="drop-box" data-drop="new"><strong>Open as new project</strong><span>Closes the current project</span></div>
         </div>
-        <div id="drop-hint" class="drop-hint">
-          <svg width="48" height="48" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-            <path d="M12 2L2 7L12 12L22 7L12 2Z" stroke="#555" stroke-width="1.2" stroke-linejoin="round"/>
-            <path d="M2 17L12 22L22 17" stroke="#555" stroke-width="1.2" stroke-linejoin="round"/>
-            <path d="M2 12L12 17L22 12" stroke="#555" stroke-width="1.2" stroke-linejoin="round"/>
-          </svg>
-          <p data-i18n-html="dropHint.text">Drop an <strong>.stl</strong>, <strong>.obj</strong>, <strong>.3mf</strong> or <strong>.step</strong> file here<br/>or <label for="stl-file-input" class="link-label">click to browse</label></p>
-          <input type="file" id="stl-file-input" accept=".stl,.obj,.3mf,.step,.stp" hidden />
+        <!-- Start page: shown until a project is open (js/startPage.js) -->
+        <div id="start-page" class="start-page">
+          <div class="start-main">
+            <div id="start-resume" class="start-resume hidden"></div>
+            <h2 class="start-h">Recent projects</h2>
+            <div id="start-recent" class="start-recent"></div>
+            <p id="start-recent-empty" class="start-empty hidden">Projects you open or save show up here.</p>
+          </div>
+          <div class="start-side">
+            <label id="start-drop" class="start-drop" for="start-file-input" title="Open a project or a 3D model">
+              <svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/>
+              </svg>
+              <strong>Drop a project here</strong>
+              <span>.bumpmesh, or a 3D model: .stl, .obj, .3mf, .step</span>
+              <span class="link-label">or click to browse</span>
+            </label>
+            <input type="file" id="start-file-input" accept=".bumpmesh,.stl,.obj,.3mf,.step,.stp" hidden />
+            <button id="start-new" class="start-new" type="button">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+              New project
+            </button>
+            <p class="start-note">Starts with a 50 mm cube. Drop a 3D model on it to replace the cube.</p>
+          </div>
         </div>
+        <input type="file" id="stl-file-input" accept=".stl,.obj,.3mf,.step,.stp" hidden />
         <canvas id="viewport" role="img" aria-label="3D model preview"></canvas>
         <div id="brush-cursor"></div>
         <div id="mesh-diagnostics" class="mesh-diagnostics panel-section hidden">

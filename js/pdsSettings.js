@@ -517,11 +517,11 @@ function initProfiles(app, notify) {
   return { render, loadProfile };
 }
 
-/** A new session starts with the default profile (once the start-up texture is in). */
+/** A new session starts with the default profile (once the start-up texture is in; there may be no model yet). */
 async function applyDefaultOnStart(app, profiles, freshSession) {
   const def = lsGet(DEFAULT_KEY, '');
   if (!def || !freshSession || /[?&]open=/.test(location.search)) return;
-  for (let i = 0; i < 100 && !(app.hasModel() && app.textureNames().length); i++) {
+  for (let i = 0; i < 100 && !app.textureNames().length; i++) {
     await new Promise(r => setTimeout(r, 100));
   }
   await new Promise(r => setTimeout(r, 300));

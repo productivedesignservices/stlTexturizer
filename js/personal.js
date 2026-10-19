@@ -51,6 +51,7 @@ import { getCamera, getRenderer, getCurrentMesh, setDiagEdges, requestRender, se
 import { initSettingsMenu, modelColors, currentThemeColor, materialColors, modelColorMode } from './pdsSettings.js';
 import { onLogoIcon } from './themedLogo.js';
 import { openStackView } from './stackView.js';
+import { rememberProject, setPathOpener } from './startPage.js';
 
 export const EDITION = 'PDS Edition';
 const LS = 'bm-pds-';
@@ -309,18 +310,6 @@ function modal(title, body, buttons, { live = false } = {}) {
     card.querySelector('.primary')?.focus({ preventScroll: true });
     card.querySelector('.scroll').scrollTop = 0;
   });
-}
-/** "Resume your last session?" beside the sidebar; resolves true to resume. */
-export async function askResume(name, when, thumb) {
-  const body = el('div', {},
-    thumb && el('img', { src: thumb, alt: name,
-      style: 'display:block;width:100%;border-radius:6px;border:1px solid var(--border);margin:0 0 10px' }),
-    el('p', { style: 'margin:0 0 4px' }, name),
-    el('p', { class: 'muted', style: 'margin:0' }, `Saved ${when}`));
-  return (await modal('Resume your last session?', body, [
-    { label: 'Start fresh', value: false },
-    { label: 'Resume', value: true, primary: true },
-  ], { live: true })) === true;
 }
 const notice = (title, text) => modal(title, el('p', {}, text), [{ label: 'OK', value: 1, primary: true }]);
 
@@ -908,6 +897,14 @@ async function projectLocated(app, path, bytes) {
     }
   }
   await restoreAlign(app, info, true);
+  noteRecent(app, path);
+}
+
+/** The start page lists the project file at `path` (a picture once the view has settled). */
+function noteRecent(app, path) {
+  const name = stem(basename(path));
+  rememberProject({ name, path });
+  setTimeout(() => rememberProject({ name, path, thumb: app.thumb() }, { onlyThumb: true }), 1500);
 }
 
 async function openModel(app, path) {
@@ -1003,6 +1000,7 @@ function interceptPickers(app) {
   };
   hook('label[for="stl-file-input"]', 'Open model', MODEL_TYPES);
   hook('label[for="import-project-input"]', 'Open project', PROJECT_TYPES);
+  hook('label[for="start-file-input"]', 'Open a project or 3D model', [['Projects and 3D models', '*.bumpmesh *.stl *.obj *.3mf *.step *.stp'], ...PROJECT_TYPES.slice(0, 1), ...MODEL_TYPES]);
 }
 
 // ── Export ──────────────────────────────────────────────────────────────────
@@ -1499,6 +1497,7 @@ async function runExport(app, { format, project, shared, originalMode, vary, var
     const zip = await app.buildProjectZip({ pds: { name: state.name, originalFile: origName, textures: app.textureNames(), align } });
     await writeFile(projectPath, new Blob([zip]));
     written.push(projectPath);
+    rememberProject({ name: stem(basename(projectPath)), path: projectPath, thumb: app.thumb() });
     state.variant = { path: projectPath, created, fp };
     state.variantReady = null;
   }
@@ -1550,8 +1549,7 @@ async function openFromLaunch(app) {
   // escape()-encoded by launch.vbs (VBScript has no encodeURIComponent).
   const path = unescape(m[1]);
   history.replaceState(null, '', location.pathname);
-  // Let the start-up model and textures settle before replacing them.
-  for (let i = 0; i < 50 && !app.hasModel(); i++) await new Promise(r => setTimeout(r, 100));
+  // Let the start-up textures settle first.
   await new Promise(r => setTimeout(r, 800));
   try { await openPath(app, path); }
   catch (err) { notice('Open', `Couldn't open ${path}: ${err.message}`); }
@@ -1572,6 +1570,7 @@ export async function initPersonal(app) {
   if (!(await connect())) return; // plain web page: no local file features
   onLogoIcon((frames) => call('app-icon', { frames }));   // launcher/icon.ico in the theme colour
   interceptPickers(app);
+  setPathOpener((path) => openPath(app, path));
   watchDrops(app);
   initExportButton(app);
   initAlignControl(app);
