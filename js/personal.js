@@ -509,6 +509,48 @@ function stackDatums(pos, axis) {
   return { seat, pitch: Math.max(0, rim - seat) };
 }
 
+/**
+ * The part's rotation axis (file XY) from its round rims: a circle fit to the vertices on the seat and
+ * top planes, keeping only the dominant radii so tabs and notches don't pull it. Null if there are too few.
+ */
+function fitAxis(pos, seat, top, { useSeat = true, useTop = true } = {}) {
+  let pts = [];
+  for (let i = 0; i < pos.length; i += 3) {
+    const z = pos[i + 2];
+    if ((useSeat && Math.abs(z - seat) < 0.3) || (useTop && Math.abs(z - top) < 0.3)) pts.push(pos[i], pos[i + 1]);
+  }
+  if (pts.length < 36) return null;
+  const kasa = (p) => {   // x²+y² = 2ax+2by+c, least squares on centred coords
+    const n = p.length / 2;
+    let mx = 0, my = 0;
+    for (let i = 0; i < p.length; i += 2) { mx += p[i]; my += p[i + 1]; }
+    mx /= n; my /= n;
+    let sxx = 0, sxy = 0, syy = 0, sxz = 0, syz = 0;
+    for (let i = 0; i < p.length; i += 2) {
+      const x = p[i] - mx, y = p[i + 1] - my, z = x * x + y * y;
+      sxx += x * x; sxy += x * y; syy += y * y; sxz += x * z; syz += y * z;
+    }
+    const det = 2 * (sxx * syy - sxy * sxy);
+    if (Math.abs(det) < 1e-9) return null;
+    return { x: mx + (syy * sxz - sxy * syz) / det, y: my + (sxx * syz - sxy * sxz) / det };
+  };
+  let c = kasa(pts);
+  for (let round = 0; c && round < 3; round++) {
+    const bins = new Map(), n = pts.length / 2;
+    const bin = (i) => Math.round(Math.hypot(pts[i] - c.x, pts[i + 1] - c.y) / 0.5);
+    for (let i = 0; i < pts.length; i += 2) { const b = bin(i); bins.set(b, (bins.get(b) || 0) + 1); }
+    const keep = [];
+    for (let i = 0; i < pts.length; i += 2) {
+      const b = bin(i);
+      if ((bins.get(b - 1) || 0) + bins.get(b) + (bins.get(b + 1) || 0) >= n * 0.05) keep.push(pts[i], pts[i + 1]);
+    }
+    if (keep.length < 36 || keep.length === pts.length) break;
+    pts = keep;
+    c = kasa(pts) || c;
+  }
+  return c;
+}
+
 /** Tabs rising above the rim: runs of sectors whose top is >= 1 mm above it. */
 function countTabs(pos, axis, seat, pitch) {
   const top = new Float64Array(72).fill(-Infinity);
@@ -638,7 +680,10 @@ function alignModular(app, cfg, opts = {}) {
   if (app.poseRotated()) return false;
   const pos = app.modelFilePositions();
   if (!pos) return false;
-  const xy = cfg.xy || fileXY(app);
+  const shared = cfg.xy || fileXY(app);
+  const axes = { ...(cfg.axes || {}) };   // per-part fitted axes (file XY), for parts whose files aren't on the shared one
+  const fit = axes[app.models.activeId()];
+  const xy = fit ? { min: { x: fit.x - shared.size.x / 2, y: fit.y - shared.size.y / 2 }, size: shared.size } : shared;
   const axis = { x: xy.min.x + xy.size.x / 2, y: xy.min.y + xy.size.y / 2 };
   const d = stackDatums(pos, axis);
   const seat = opts.seat ?? d.seat, pitch = opts.pitch ?? d.pitch;
@@ -652,7 +697,7 @@ function alignModular(app, cfg, opts = {}) {
   // switching parts (and exporting them all) lines each one up with its own.
   const datums = { ...(cfg.datums || {}) };
   if (opts.seat != null || opts.pitch != null) datums[app.models.activeId()] = { seat, pitch };
-  state.align = { mode: 'modular', frame, seat, pitch, xy, rotate: !!cfg.rotate, positions, datums };
+  state.align = { mode: 'modular', frame, seat, pitch, xy: shared, rotate: !!cfg.rotate, positions, datums, axes };
   app.setTextureFrame(frame);
   updateAlignStatus();
   return true;
@@ -728,7 +773,13 @@ function initAlignControl(app) {
       a.datums = { ...(a.datums || {}), [id]: d };
       if (id === app.models.activeId()) alignModular(app, a, d);
     };
-    try { openStackView(app, { parseSTL, stackDatums, align: state.align, setDatums, scaleV: app.scaleV, withScaleV: app.withScaleV, tileSizes: app.tileSizes, setScaleV: app.setScaleV }); }
+    const setAxes = (axes) => {
+      const a = state.align;
+      if (a?.mode !== 'modular') return;
+      a.axes = { ...(a.axes || {}), ...axes };
+      alignModular(app, a, a.datums?.[app.models.activeId()] || {});
+    };
+    try { openStackView(app, { parseSTL, stackDatums, fitAxis, setAxes, align: state.align, setDatums, scaleV: app.scaleV, withScaleV: app.withScaleV, tileSizes: app.tileSizes, setScaleV: app.setScaleV }); }
     catch (err) { notice('Stack view', err.message); }
   });
   anchor.after(el('div', { class: 'pds-align' }, btn, stackBtn, _alignStatus));
@@ -830,7 +881,7 @@ async function alignDialog(app) {
   const mode = body.querySelector('input[name="pds-align-mode"]:checked').value;
   if (mode === 'modular') {
     const seat = parseFloat(seatIn.value), pitch = parseFloat(pitchIn.value);
-    alignModular(app, { xy, datums: a?.datums, rotate: rotate.checked, positions: Math.max(1, parseInt(posIn.value, 10) || 1) },
+    alignModular(app, { xy, datums: a?.datums, axes: a?.axes, rotate: rotate.checked, positions: Math.max(1, parseInt(posIn.value, 10) || 1) },
       { seat: Number.isFinite(seat) ? seat : undefined, pitch: Number.isFinite(pitch) ? pitch : undefined });
     return;
   }

@@ -33,6 +33,10 @@ const STYLE = `
 .pds-stack-row { display: flex; align-items: center; gap: 4px; padding: 3px 4px; border-radius: 4px; border: 1px solid transparent; cursor: pointer; }
 .pds-stack-row.sel { border-color: var(--accent, #4af); background: color-mix(in srgb, var(--accent, #4af) 12%, transparent); }
 .pds-stack-row select { flex: 1; }
+.pds-stack-tiles { display: grid; gap: 1px 10px; font-size: 11px; margin: 2px 0 4px; color: var(--text-muted, #999); }
+.pds-stack-tiles .head { color: var(--text, #ddd); text-align: right; }
+.pds-stack-tiles span:not(.name):not(.head) { text-align: right; white-space: nowrap; }
+.pds-stack-tiles .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pds-stack-add { position: relative; height: 0; z-index: 1; }
 .pds-stack-add .hit { position: absolute; left: 0; right: -11px; top: -9px; height: 18px; display: flex; align-items: center; justify-content: flex-end; padding-right: 0; box-sizing: border-box; opacity: 0; transition: opacity .1s; }
 .pds-stack-add:hover .hit, .pds-stack-add .hit:focus-within { opacity: 1; }
@@ -179,7 +183,8 @@ export function openStackView(app, h) {
     const pos = h.parseSTL(raw instanceof Uint8Array ? raw : new Uint8Array(raw));
     const own = xyBounds(pos);
     const xy = sharedXY ??= own;   // the same XY frame "Line up parts" textures with
-    const axis = { x: xy.min.x + xy.size.x / 2, y: xy.min.y + xy.size.y / 2 };
+    const fitted = align?.axes?.[m.id];
+    const axis = fitted ? { x: fitted.x, y: fitted.y } : { x: xy.min.x + xy.size.x / 2, y: xy.min.y + xy.size.y / 2 };
     const detected = h.stackDatums(pos, axis);
     const remembered = saved?.datums?.[m.id];
     // Lined up: the line-up's own edges for the part (what export uses); else what was typed here.
@@ -225,6 +230,21 @@ export function openStackView(app, h) {
   const exactMat = new THREE.MeshStandardMaterial({ color: 0xb98a5a, roughness: 0.6, metalness: 0.05, side: THREE.DoubleSide });
   let exactOn = false, closed = false;
   let exactBox = null, exactStatus = null, testBox = null;   // built with the sidebar
+  let exactProg = null;   // the exported-mesh build's progress bar (built with the sidebar)
+  let axisMsg = null;
+  function exactMsg(text = '') {   // a plain status line instead of the bar
+    if (exactProg) exactProg.box.hidden = true;
+    if (exactStatus) exactStatus.textContent = text;
+  }
+  function exactBusy(f, label) {
+    if (!exactProg) return;
+    if (exactStatus) exactStatus.textContent = '';
+    const pct = `${Math.round(f * 100)}%`;
+    exactProg.box.hidden = false;
+    exactProg.bar.style.width = pct;
+    exactProg.pct.textContent = pct;
+    exactProg.label.textContent = label;
+  }
 
   const ringMat = new THREE.MeshBasicMaterial({ color: 0xffd400 });
   const ringHot = new THREE.MeshBasicMaterial({ color: 0xffffff });
@@ -251,7 +271,7 @@ export function openStackView(app, h) {
       exactOn = false;
       app.stackMesh.cancel();
       if (exactBox) exactBox.checked = false;
-      if (exactStatus) exactStatus.textContent = 'The texture or joints changed — tick again to rebuild the exported meshes.';
+      exactMsg('The texture or joints changed — tick again to rebuild the exported meshes.');
     }
   }
 
@@ -264,17 +284,17 @@ export function openStackView(app, h) {
         const p = used[k];
         if (p.exactGeo) continue;
         const r = await app.stackMesh.build(p.id, snap, p.geo, frameFor(p),
-          (f, label) => { if (exactStatus && !closed) exactStatus.textContent = `${p.name} (${k + 1}/${used.length}): ${label} ${Math.round(f * 100)}%`; });
+          (f, label) => { if (!closed) exactBusy(f, `${k + 1}/${used.length} · ${label}`); });
         if (!r || closed || !exactOn) return false;
         const geo = new THREE.BufferGeometry();
         geo.setAttribute('position', new THREE.BufferAttribute(r.positions, 3));
         if (r.normals) geo.setAttribute('normal', new THREE.BufferAttribute(r.normals, 3)); else geo.computeVertexNormals();
         p.exactGeo = geo;
       }
-      if (exactStatus) exactStatus.textContent = 'Showing the exported meshes (no masks colouring, one colour).';
+      exactMsg('Showing the exported meshes (no masks colouring, one colour).');
       return true;
     } catch (err) {
-      if (exactStatus && !closed) exactStatus.textContent = `Could not build: ${err.message}`;
+      if (!closed) exactMsg(`Could not build: ${err.message}`);
       return false;
     }
   }
@@ -379,7 +399,7 @@ export function openStackView(app, h) {
   const datumsBox = el('div', { class: 'pds-stack-datum' });
   let scaleVTry = null;   // a tile height (mm) being tried here on every layer; null = the settings' own
   const tileText = el('p', { class: 'muted' });
-  const tileList = el('p', { class: 'muted', style: 'white-space:pre-line' });
+  const tileList = el('div', { class: 'pds-stack-tiles' });
   const tileInput = el('input', { type: 'number', step: '0.1', min: '0.1', title: 'Texture tile height (Scale V, mm) used in this view' });
   const tileSuggest = el('button', { class: 'pds-btn' }, 'Use suggestion');
   const tileReset = el('button', { class: 'pds-btn', title: 'Back to the Scale V in the settings' }, 'Reset');
@@ -396,9 +416,6 @@ export function openStackView(app, h) {
     ...variantList.map(v => el('option', { value: v.id }, `${v.num} · ${v.label}`)));
   varSel.value = variant == null ? '' : String(variant);
 
-  const testHint = el('p', { class: 'muted', hidden: true },
-    'Thick lines are the tile edges, the arrows point up. Lined up, the lines run straight across every joint. ' +
-    'A step in the level lines: up/down is off (joint heights). A step in the upright lines or tilted arrows: around is off (axis or steps).');
   const deg = (it) => steps ? `${+((it.turn * 360) / steps).toFixed(1)}°` : '';
   // A line between two parts (or above / below the stack) with a + at its right: opens an empty slot there.
   function addLine(at) {
@@ -481,22 +498,22 @@ export function openStackView(app, h) {
     let best = null, bestSpread = Infinity;
     for (let s = hi; s >= lo; s *= 0.995) { const sp = spread(s); if (sp < bestSpread - 0.005) { best = s; bestSpread = sp; } }
     tileBest = best ? +best.toFixed(1) : null;
-    const fmt = (a) => a.map(v => v.toFixed(1)).join(' / ');
-    const now = spread(sv);
-    tileText.textContent = `Texture height per part at Scale V ${+sv.toFixed(2)} mm: ${fmt(tiles(sv))} mm (${Math.round(now * 100)}% uneven).`
-      + (tileBest && bestSpread < now - 0.02 ? ` Scale V ${tileBest} would give ${fmt(tiles(tileBest))} mm (${Math.round(spread(tileBest) * 100)}% uneven) — joints still meet. Parts of different height can't be made exactly equal.` : ' Already about as even as these part heights allow.');
-    // Each part's real tile, width × height (mm), and how much taller (+) / shorter (−) than wide it is
-    // against the Scale U : Scale V you set — 0% means the texture is not stretched either way.
-    const tileLines = (base) => [...parts.values()].map((p) => {
-      const r = h.tileSizes?.(base, frameFor(p));
-      return r ? `${p.name}: ${r.w.toFixed(1)} × ${r.h.toFixed(1)} mm, ${r.stretch >= 0 ? '+' : '−'}${Math.abs(Math.round(r.stretch * 100))}% height vs width` : null;
-    }).filter(Boolean);
+    const now = spread(sv), showBest = tileBest && h.withScaleV && Math.abs(tileBest - sv) >= 0.05 && spread(tileBest) < now - 0.02;
+    tileText.textContent = `Tile height ${Math.round(now * 100)}% uneven` + (showBest ? ` → ${Math.round(spread(tileBest) * 100)}% at Scale V ${tileBest}` : '');
+    tileText.title = 'Each part holds a whole number of texture repeats between its joints, so the tile height differs a little per part. '
+      + 'Heights that differ more than the pitches allow cannot be made exactly equal.';
+    // Per part: tile height (mm) and how much taller (+) / shorter (−) than wide it is against Scale U : Scale V.
     const baseSnap = variant != null ? app.variants.snapOf(variant) : null;
-    const nowLines = tileLines(snapNow());
-    const bestLines = tileBest && h.withScaleV && tileBest !== scaleVTry ? tileLines(h.withScaleV(baseSnap, tileBest)) : [];
-    tileList.textContent = nowLines.length
-      ? 'Now:\n' + nowLines.join('\n') + (bestLines.length ? `\nWith Scale V ${tileBest}:\n` + bestLines.join('\n') : '')
-      : '';
+    const cols = [{ head: 'Now', snap: snapNow() }];
+    if (showBest) cols.push({ head: `Scale V ${tileBest}`, snap: h.withScaleV(baseSnap, tileBest) });
+    const cell = (r) => r ? `${r.h.toFixed(1)} mm · ${r.stretch >= 0 ? '+' : '−'}${Math.abs(Math.round(r.stretch * 100))}%` : '';
+    tileList.style.gridTemplateColumns = `minmax(0, 1fr)${' auto'.repeat(cols.length)}`;
+    tileList.textContent = '';
+    const rows = [...parts.values()].map(p => ({ p, cells: cols.map(c => h.tileSizes?.(c.snap, frameFor(p))) }));
+    if (rows.some(r => r.cells.some(Boolean))) {
+      tileList.append(el('span', {}), ...cols.map(c => el('span', { class: 'head', title: 'Tile height · height vs width' }, c.head)));
+      for (const r of rows) tileList.append(el('span', { class: 'name', title: r.p.name }, r.p.name), ...r.cells.map(c => el('span', {}, cell(c))));
+    }
     tileInput.value = +sv.toFixed(2);
     tileSuggest.disabled = !tileBest || Math.abs(tileBest - sv) < 0.05;
     tileReset.disabled = !scaleVTry;
@@ -553,31 +570,55 @@ export function openStackView(app, h) {
             exactOn = false;
             app.stackMesh.cancel();
             exactBox.checked = false;
-            exactStatus.textContent = '';
+            exactMsg();
           }
           if (e.target.checked) testTex = testPattern(); else { testTex?.dispose(); testTex = null; }
           buildMaterials(); layout();
-          testHint.hidden = !e.target.checked;
         } }), ' Alignment test pattern'),
-      testHint,
       el('label', { title: 'Run the real export on each stacked part and show those meshes: slow (about as long as exporting each part), but shows the actual 3D result across the joints. Rebuilds when the texture or joints change.' },
         exactBox = el('input', { type: 'checkbox', onchange: async (e) => {
-          if (!e.target.checked) { exactOn = false; app.stackMesh.cancel(); exactStatus.textContent = ''; layout(); return; }
+          if (!e.target.checked) { exactOn = false; app.stackMesh.cancel(); exactMsg(); layout(); return; }
           if (testTex) {   // see the alignment test pattern's switch: one or the other
             testTex.dispose(); testTex = null;
             testBox.checked = false;
-            testHint.hidden = true;
             buildMaterials();
           }
           exactOn = true;
-          exactStatus.textContent = 'Building…';
+          exactBusy(0, 'Building…');
           if (await buildExact()) layout();
           else if (!closed && !exactOn) { /* switched off meanwhile */ }
           else if (!closed) { exactOn = false; exactBox.checked = false; }
         } }), ' Exported mesh preview (slow)'),
       exactStatus = el('p', { class: 'muted' }),
+      (() => {
+        const bar = el('div', { class: 'export-progress-bar' }), pct = el('span', { class: 'export-progress-pct' });
+        const label = el('span', { class: 'muted' });
+        const box = el('div', { hidden: true }, el('div', { class: 'export-progress-track' }, bar, pct), label);
+        exactProg = { box, bar, pct, label };
+        return box;
+      })(),
       el('label', { title: 'Yellow: each part\'s bottom joint. Cyan: where it says the next part sits. Drawn through the parts.' },
         el('input', { type: 'checkbox', onchange: (e) => { jointsOn = e.target.checked; showJoints(); } }), ' Show joint rings'),
+      el('button', { class: 'pds-btn', title: "Fit each part's own rotation axis to its round rims, for parts whose files are off the shared axis (e.g. after a repair re-export)",
+        onclick: () => {
+          const axes = {}, msg = [];
+          for (const p of parts.values()) {
+            // Only the rims that meet a neighbour: the bottom part's seat and the top part's top rim touch nothing.
+            const first = items[0]?.model === p.id, last = items[items.length - 1]?.model === p.id;
+            const mate = items.length > 1 ? { useSeat: !first, useTop: !last } : {};
+            const f = h.fitAxis(p.pos, p.datums.seat, p.datums.seat + p.datums.pitch, mate)
+              || h.fitAxis(p.pos, p.datums.seat, p.datums.seat + p.datums.pitch);
+            if (!f) { msg.push(`${p.name}: too few rim points`); continue; }
+            msg.push(`${p.name}: moved ${Math.hypot(f.x - p.axis.x, f.y - p.axis.y).toFixed(2)} mm`);
+            p.axis = f; axes[p.id] = f;
+            p.rMax = 0;
+            for (let i = 0; i < p.pos.length; i += 3) p.rMax = Math.max(p.rMax, Math.hypot(p.pos[i] - f.x, p.pos[i + 1] - f.y));
+          }
+          h.setAxes(axes);
+          layout();
+          axisMsg.textContent = msg.join(' · ') + (modular ? '' : ' (shown here only: use Line up parts to texture around them)');
+        } }, 'Find axes'),
+      axisMsg = el('p', { class: 'muted' }),
       el('h4', {}, 'Stack (top first)'), list,
       steps
         ? el('p', { class: 'muted' }, `Shift+drag a part: up/down moves it in the stack, sideways turns it in steps. Or click a part and drag its ring to turn it — it snaps in steps of ${+(360 / steps).toFixed(2)}° (1/${steps}). ←/→ turn it one step.`)
