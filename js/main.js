@@ -7158,6 +7158,7 @@ async function _swapModel(id) {
     updateCylinderUIVisibility();
     if (e.paint && paintTree) {
       _syncTreeLayers();
+  _storeActiveLayer();   // else _materialiseActiveLayer below restores stale layer settings (mode back to the old one)
       if (!paintTree.deserialize(e.paint)) console.warn('Saved paint does not match the model');
       _syncTreeLayers();
     }
