@@ -6143,10 +6143,11 @@ function _scheduleSessionSave() {
     try {
       const zipped = await _buildProjectZip(true, true, _sessionExtra?.() || null);
       const thumb = _sessionThumb();
-      await _sessionKv('readwrite', s => s.put({
-        zip: zipped, name: currentStlName || '', time: Date.now(), thumb,
-        variants: _variants?.serialize(), layerIds: layers.map(L => L.id),
-      }, 'last'));
+      const meta = { name: currentStlName || '', time: Date.now(), thumb };
+      await _sessionKv('readwrite', (s) => {
+        s.put(meta, 'last-meta');   // what the start page shows, without reading the whole project
+        return s.put({ ...meta, zip: zipped, variants: _variants?.serialize(), layerIds: layers.map(L => L.id) }, 'last');
+      });
     } catch (err) { console.warn('Session save failed:', err); }
   }, 2000);
 }
@@ -6169,14 +6170,20 @@ async function _restoreSessionVariants(rec) {
 /** The last session's work (for the start page), or null. */
 async function _lastSession() {
   const rec = await _sessionKv('readonly', s => s.get('last'));
-  return rec && rec.zip ? rec : null;
+  if (!rec || !rec.zip) return null;
+  const m = { name: rec.name, time: rec.time, thumb: rec.thumb };
+  try { await _sessionKv('readwrite', s => s.put(m, 'last-meta')); } catch { /* shown anyway */ }
+  return m;
 }
 
 async function _resumeSession() {
-  const rec = await _lastSession();
-  if (!rec) return;
+  const rec = await _sessionKv('readonly', s => s.get('last'));
+  if (!rec || !rec.zip) return;
   await importProject(new File([rec.zip], (rec.name || 'session') + '.bumpmesh'), { mode: 'all', session: true });
   await _restoreSessionVariants(rec);
+  const meta = await _sessionKv('readonly', s => s.get('last-meta'));
+  if (meta) return meta;
+  // Saved before 'last-meta' existed: read the whole session once and keep its summary.
   let data = null;
   try { data = JSON.parse(strFromU8(unzipSync(rec.zip, { filter: f => f.name === 'settings.json' })['settings.json'])); } catch { /* none */ }
   for (const fn of _sessionRestoredHooks) await fn(data);
@@ -7300,7 +7307,7 @@ initStartPage({
   openFile: (file) => importProject(file, { mode: 'all' }),
   lastSession: _lastSession,
   resumeSession: _resumeSession,
-  forgetSession: () => _sessionKv('readwrite', s => s.delete('last')),
+  forgetSession: () => _sessionKv('readwrite', (s) => { s.delete('last-meta'); return s.delete('last'); }),
 });
 initPersonal({
   t,
