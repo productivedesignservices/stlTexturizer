@@ -22,7 +22,7 @@ import { loadFullPreset, loadCustomTexture, IMAGE_PRESETS }  from './presetTextu
 import { initTextureGallery } from './textureGallery.js';
 import { getCustomTextureFile } from './customTextures.js';
 import { initSidebarToggle } from './sidebarToggle.js';
-import { createPreviewMaterial, updateMaterial, MAX_LAYERS } from './previewMaterial.js';
+import { createPreviewMaterial, updateMaterial, setProfileAttr, MAX_LAYERS } from './previewMaterial.js';
 import { subdivide }          from './subdivision.js';
 import { runExportPipeline }  from './exportPipeline.js';
 import { printZScale } from './displacement.js';
@@ -4410,7 +4410,14 @@ function updateFaceMask(geometry, { forceFalloff = false } = {}) {
     _falloffGeometry = geometry;
   }
   syncBoundaryEdgeUniforms();
+  _applyProfAttr(geometry);
   requestRender();
+}
+
+/** Spherical (Adaptive): give the displayed geometry its per-vertex exact profile V (the shader's `profV`). */
+function _applyProfAttr(geometry) {
+  const b = geometry && currentBounds ? _attachProfile(_mapBounds()) : null;
+  if (b && b.profile) setProfileAttr(geometry, b.profile, b.center);
 }
 
 /** Get a Float32 attribute of the given item size, (re)creating it (filled with `fill`) when the size doesn't match. */
@@ -4948,6 +4955,7 @@ function _stackMaterial(snap, geo, frame, mat = null, testTexture = null, modelI
   const b = { min, size, max: min.clone().add(size), center: min.clone().addScaledVector(size, 0.5) };
   if (frame.modular) b.modular = { ...frame.modular };
   _attachProfile(b, geo, list);
+  if (b.profile) setProfileAttr(geo, b.profile, b.center);
   const g = s.global;
   const ms = {
     bounds: b, bottomAngleLimit: g.bottomAngleLimit, topAngleLimit: g.topAngleLimit,
@@ -5045,6 +5053,7 @@ function _syncPreviewMaterial() {
   if (!previewMaterial) return;
   const preview = _previewLayers();
   updateMaterial(previewMaterial, preview.list, _materialSettings(preview));
+  _applyProfAttr(_displayGeometry());   // the joint fit / centre may have changed the profile
 }
 
 function _syncPreviewExportBtn() {

@@ -21,7 +21,7 @@ export const MODE_CUBIC       = 6;
 // flat bottoms/flanges keep the wall's texture scale.
 export const MODE_SPHERICAL_FLAT = 7;
 
-import { sampleProfile } from './profileV.js';
+import { sampleProfileSurface } from './profileV.js';
 
 const TWO_PI = Math.PI * 2;
 
@@ -323,7 +323,7 @@ export function computeUV(pos, normal, mode, settings, bounds) {
       // Profile distance starts at 0 on the bottom; shift so it lands near the
       // old height-based V (centre of the part at 0.5).
       const vRaw = prof
-        ? (sampleProfile(prof, Math.sqrt(rx*rx + ry*ry), rz) - 0.5 * size.z) / refV + 0.5
+        ? (sampleProfileSurface(prof, rx, ry, rz) - 0.5 * size.z) / refV + 0.5
         : rz / refV + 0.5;
 
       const seamBand = (settings.seamBandWidth ?? 0.5) * 0.1;
