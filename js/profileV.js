@@ -334,7 +334,22 @@ export function buildProfile(geometry, center) {
   let ri = 0;
   for (const v of rimVerts) { rims[ri++] = rhoArr[v]; rims[ri++] = zArr[v]; }
 
-  return { nr, nz, cell, zMin, data, rims };
+  // Exact surface data for sampleProfileSurface: welded positions, per-vertex V
+  // and the outward-facing triangles (all of them if nothing faces outward).
+  let useAll = true;
+  for (let t = 0; t < triCount && useAll; t++) if (!triInward[t]) useAll = false;
+  const triList = [];
+  for (let t = 0; t < triCount; t++) {
+    const a = ids[t * 3], b = ids[t * 3 + 1], c = ids[t * 3 + 2];
+    if (a === b || b === c || a === c || (!useAll && triInward[t])) continue;
+    triList.push(a, b, c);
+  }
+  const sPos = new Float32Array(nv * 3);
+  for (let v = 0; v < nv; v++) { sPos[v * 3] = xArr[v]; sPos[v * 3 + 1] = yArr[v]; sPos[v * 3 + 2] = zArr[v]; }
+  const sDist = new Float32Array(nv);
+  for (let v = 0; v < nv; v++) sDist[v] = dist[v] < Infinity ? dist[v] : 0;
+
+  return { nr, nz, cell, zMin, data, rims, sPos, sDist, sTris: Int32Array.from(triList) };
 }
 
 /**
@@ -390,7 +405,122 @@ export function fitProfileToJoints(prof, seatZ, topZ, tile, seatV) {
   const k = L > tile * 0.25 ? Math.max(1, Math.round(L / tile)) * tile / L : 1;
   const out = new Float32Array(data);
   for (let i = 0; i < out.length; i += 4) out[i] = seatV + (data[i] - vSeat) * k;
-  return { ...prof, data: out };
+  let sDist = prof.sDist;
+  if (sDist) { sDist = new Float32Array(sDist); for (let i = 0; i < sDist.length; i++) sDist[i] = seatV + (sDist[i] - vSeat) * k; }
+  return { ...prof, data: out, sDist };
+}
+
+// Spatial index over the profile's triangles, built on first lookup. Keyed by
+// the (shared, clonable) sTris array, so joint-fitted copies reuse it and a
+// structured-cloned profile in a worker rebuilds its own.
+const _surfIndex = new WeakMap();
+function surfIndex(p) {
+  let ix = _surfIndex.get(p.sTris);
+  if (ix) return ix;
+  const { sPos: P, sTris: T } = p;
+  const nt = T.length / 3;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity;
+  for (let i = 0; i < P.length; i += 3) {
+    if (P[i] < x0) x0 = P[i]; if (P[i] > x1) x1 = P[i];
+    if (P[i + 1] < y0) y0 = P[i + 1]; if (P[i + 1] > y1) y1 = P[i + 1];
+    if (P[i + 2] < z0) z0 = P[i + 2]; if (P[i + 2] > z1) z1 = P[i + 2];
+  }
+  const ext = [x1 - x0, y1 - y0, z1 - z0];
+  const diag = Math.max(Math.hypot(...ext), 1e-6);
+  let ext3 = 0;
+  for (let t = 0; t < nt; t++) {
+    const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+    let m = 0;
+    for (let k = 0; k < 3; k++) m = Math.max(m, Math.abs(P[a + k] - P[b + k]), Math.abs(P[a + k] - P[c + k]));
+    ext3 += m;
+  }
+  let h = Math.max(1.5 * ext3 / Math.max(nt, 1), diag / 256, 1e-6);
+  const dimsFor = (s) => ext.map(e => Math.max(1, Math.floor(e / s) + 1));
+  let dims = dimsFor(h);
+  while (dims[0] * dims[1] * dims[2] > 4e6) { h *= 1.25; dims = dimsFor(h); }
+  const [nx, ny, nzc] = dims;
+  const cellsN = nx * ny * nzc;
+  const ci = (v, lo, n) => Math.min(n - 1, Math.max(0, Math.floor((v - lo) / h)));
+  const cnt = new Int32Array(cellsN + 1);
+  const each = (fn) => {
+    for (let t = 0; t < nt; t++) {
+      const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      const ax = ci(Math.min(P[a], P[b], P[c]), x0, nx), bx = ci(Math.max(P[a], P[b], P[c]), x0, nx);
+      const ay = ci(Math.min(P[a + 1], P[b + 1], P[c + 1]), y0, ny), by = ci(Math.max(P[a + 1], P[b + 1], P[c + 1]), y0, ny);
+      const az = ci(Math.min(P[a + 2], P[b + 2], P[c + 2]), z0, nzc), bz = ci(Math.max(P[a + 2], P[b + 2], P[c + 2]), z0, nzc);
+      for (let z = az; z <= bz; z++) for (let y = ay; y <= by; y++) for (let x = ax; x <= bx; x++) fn((z * ny + y) * nx + x, t);
+    }
+  };
+  each((k) => { cnt[k + 1]++; });
+  for (let k = 0; k < cellsN; k++) cnt[k + 1] += cnt[k];
+  const fill = cnt.slice(0, cellsN), list = new Int32Array(cnt[cellsN]);
+  each((k, t) => { list[fill[k]++] = t; });
+  ix = { x0, y0, z0, h, nx, ny, nz: nzc, start: cnt, list };
+  _surfIndex.set(p.sTris, ix);
+  return ix;
+}
+
+/**
+ * V at the nearest point of the actual surface (barycentric blend of the
+ * per-vertex profile distance); x, y, z relative to the projection centre.
+ * Unlike the grid it cannot mix two surfaces that share a (rho, z) cell.
+ */
+export function sampleProfileSurface(p, x, y, z) {
+  if (!p.sTris || !p.sTris.length || !p.sDist) return sampleProfile(p, Math.hypot(x, y), z);
+  const ix = surfIndex(p);
+  const { sPos: P, sTris: T, sDist: D } = p;
+  const { h, nx, ny, nz, start, list } = ix;
+  const cx = Math.min(nx - 1, Math.max(0, Math.floor((x - ix.x0) / h)));
+  const cy = Math.min(ny - 1, Math.max(0, Math.floor((y - ix.y0) / h)));
+  const cz = Math.min(nz - 1, Math.max(0, Math.floor((z - ix.z0) / h)));
+  const rMax = Math.max(nx, ny, nz);
+  let best = Infinity, bt = -1, bu = 0, bv = 0;
+  for (let r = 0; r <= rMax; r++) {
+    if (bt >= 0 && Math.sqrt(best) <= (r - 1) * h) break;   // ring r lies >= (r-1)*h away
+    const zlo = Math.max(0, cz - r), zhi = Math.min(nz - 1, cz + r);
+    const ylo = Math.max(0, cy - r), yhi = Math.min(ny - 1, cy + r);
+    const xlo = Math.max(0, cx - r), xhi = Math.min(nx - 1, cx + r);
+    for (let kz = zlo; kz <= zhi; kz++) for (let ky = ylo; ky <= yhi; ky++) {
+      const shell = r === 0 || Math.abs(kz - cz) === r || Math.abs(ky - cy) === r;
+      for (let kx = xlo; kx <= xhi; kx++) {
+        if (!shell && kx !== cx - r && kx !== cx + r) { kx = cx + r - 1; continue; }   // only the shell's x ends
+        const cell = (kz * ny + ky) * nx + kx;
+        for (let q = start[cell]; q < start[cell + 1]; q++) {
+          const t = list[q];
+          const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+          // Closest point on triangle (Ericson, Real-Time Collision Detection 5.1.5).
+          const abx = P[b] - P[a], aby = P[b + 1] - P[a + 1], abz = P[b + 2] - P[a + 2];
+          const acx = P[c] - P[a], acy = P[c + 1] - P[a + 1], acz = P[c + 2] - P[a + 2];
+          const apx = x - P[a], apy = y - P[a + 1], apz = z - P[a + 2];
+          const d1 = abx * apx + aby * apy + abz * apz, d2 = acx * apx + acy * apy + acz * apz;
+          let u, v;   // weights of b and c; a gets 1 - u - v
+          if (d1 <= 0 && d2 <= 0) { u = 0; v = 0; }
+          else {
+            const bpx = x - P[b], bpy = y - P[b + 1], bpz = z - P[b + 2];
+            const d3 = abx * bpx + aby * bpy + abz * bpz, d4 = acx * bpx + acy * bpy + acz * bpz;
+            const cpx = x - P[c], cpy = y - P[c + 1], cpz = z - P[c + 2];
+            const d5 = abx * cpx + aby * cpy + abz * cpz, d6 = acx * cpx + acy * cpy + acz * cpz;
+            const vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+            if (d3 >= 0 && d4 <= d3) { u = 1; v = 0; }
+            else if (vc <= 0 && d1 >= 0 && d3 <= 0) { u = d1 / (d1 - d3); v = 0; }
+            else if (d6 >= 0 && d5 <= d6) { u = 0; v = 1; }
+            else if (vb <= 0 && d2 >= 0 && d6 <= 0) { u = 0; v = d2 / (d2 - d6); }
+            else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { v = (d4 - d3) / ((d4 - d3) + (d5 - d6)); u = 1 - v; }
+            else { const den = 1 / (va + vb + vc); u = vb * den; v = vc * den; }
+          }
+          const w = 1 - u - v;
+          const dx = x - (P[a] * w + P[b] * u + P[c] * v);
+          const dy = y - (P[a + 1] * w + P[b + 1] * u + P[c + 1] * v);
+          const dz = z - (P[a + 2] * w + P[b + 2] * u + P[c + 2] * v);
+          const d = dx * dx + dy * dy + dz * dz;
+          if (d < best) { best = d; bt = t; bu = u; bv = v; }
+        }
+      }
+    }
+  }
+  if (bt < 0) return sampleProfile(p, Math.hypot(x, y), z);
+  const a = T[bt * 3], b = T[bt * 3 + 1], c = T[bt * 3 + 2];
+  return D[a] * (1 - bu - bv) + D[b] * bu + D[c] * bv;
 }
 
 /** Weighted bilinear lookup; mirrors the GLSL `profileV`. rho and z (relative to the centre) in mm. */

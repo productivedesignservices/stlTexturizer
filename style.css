@@ -283,6 +283,8 @@ main {
   overflow-y: auto;
 }
 .start-page.hidden { display: none; }
+/* Until the first look at the last session and recent projects, so the page doesn't show up without them. */
+.start-page.loading .start-main { visibility: hidden; }
 .start-main { flex: 1 1 auto; min-width: 0; }
 .start-resume {
   display: flex;

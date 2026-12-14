@@ -22,7 +22,7 @@ import { loadFullPreset, loadCustomTexture, IMAGE_PRESETS }  from './presetTextu
 import { initTextureGallery } from './textureGallery.js';
 import { getCustomTextureFile } from './customTextures.js';
 import { initSidebarToggle } from './sidebarToggle.js';
-import { createPreviewMaterial, updateMaterial, MAX_LAYERS } from './previewMaterial.js';
+import { createPreviewMaterial, updateMaterial, setProfileAttr, MAX_LAYERS } from './previewMaterial.js';
 import { subdivide }          from './subdivision.js';
 import { runExportPipeline }  from './exportPipeline.js';
 import { printZScale } from './displacement.js';
@@ -36,7 +36,7 @@ import { PaintTree } from './paintTree.js';
 import { runFastDiagnostics, runExpensiveDiagnostics,
          getEdgePositions } from './meshValidation.js';
 import { t, tHtml, initLang, setLang, getLang, applyTranslations, TRANSLATIONS } from './i18n.js';
-import { getScaleReferenceLengths, scaleMmToRelative } from './mapping.js';
+import { getScaleReferenceLengths, scaleMmToRelative, modularFits } from './mapping.js';
 import { QuantizedPointMap } from './meshIndex.js';
 import { APP_VERSION } from './version.js';
 import { setDownloadSink, getDownloadSink } from './exporter.js';
@@ -79,7 +79,7 @@ function _attachProfile(b, geo = currentGeometry, layerSettings = layers.map((L,
   // Modular stacking (personal.js "Line up parts"): refit V so the seat and top
   // joint rings both fall on the texture's tile seam, like the cylinder's height fit.
   const mod = b.modular, base = b.profile;
-  if (mod && base && flat && mod.pitch > 0 && Math.abs(Math.cos((Number(flat.rotation) || 0) * Math.PI / 180)) > 0.999) {
+  if (mod && base && flat && mod.pitch > 0 && modularFits(flat.rotation)) {
     const { refV } = getScaleReferenceLengths(7, flat, b);
     const tile = refV * scaleMmToRelative(7, flat, b).v / (flat.textureAspectV ?? 1);
     const seatV = -0.5 * (refV - b.size.z);   // V where the texture row is 0 (see mapping.js)
@@ -4410,7 +4410,14 @@ function updateFaceMask(geometry, { forceFalloff = false } = {}) {
     _falloffGeometry = geometry;
   }
   syncBoundaryEdgeUniforms();
+  _applyProfAttr(geometry);
   requestRender();
+}
+
+/** Spherical (Adaptive): give the displayed geometry its per-vertex exact profile V (the shader's `profV`). */
+function _applyProfAttr(geometry) {
+  const b = geometry && currentBounds ? _attachProfile(_mapBounds()) : null;
+  if (b && b.profile) setProfileAttr(geometry, b.profile, b.center);
 }
 
 /** Get a Float32 attribute of the given item size, (re)creating it (filled with `fill`) when the size doesn't match. */
@@ -4948,6 +4955,7 @@ function _stackMaterial(snap, geo, frame, mat = null, testTexture = null, modelI
   const b = { min, size, max: min.clone().add(size), center: min.clone().addScaledVector(size, 0.5) };
   if (frame.modular) b.modular = { ...frame.modular };
   _attachProfile(b, geo, list);
+  if (b.profile) setProfileAttr(geo, b.profile, b.center);
   const g = s.global;
   const ms = {
     bounds: b, bottomAngleLimit: g.bottomAngleLimit, topAngleLimit: g.topAngleLimit,
@@ -5045,6 +5053,7 @@ function _syncPreviewMaterial() {
   if (!previewMaterial) return;
   const preview = _previewLayers();
   updateMaterial(previewMaterial, preview.list, _materialSettings(preview));
+  _applyProfAttr(_displayGeometry());   // the joint fit / centre may have changed the profile
 }
 
 function _syncPreviewExportBtn() {
@@ -6143,10 +6152,11 @@ function _scheduleSessionSave() {
     try {
       const zipped = await _buildProjectZip(true, true, _sessionExtra?.() || null);
       const thumb = _sessionThumb();
-      await _sessionKv('readwrite', s => s.put({
-        zip: zipped, name: currentStlName || '', time: Date.now(), thumb,
-        variants: _variants?.serialize(), layerIds: layers.map(L => L.id),
-      }, 'last'));
+      const meta = { name: currentStlName || '', time: Date.now(), thumb };
+      await _sessionKv('readwrite', (s) => {
+        s.put(meta, 'last-meta');   // what the start page shows, without reading the whole project
+        return s.put({ ...meta, zip: zipped, variants: _variants?.serialize(), layerIds: layers.map(L => L.id) }, 'last');
+      });
     } catch (err) { console.warn('Session save failed:', err); }
   }, 2000);
 }
@@ -6166,15 +6176,21 @@ async function _restoreSessionVariants(rec) {
   });
 }
 
-/** The last session's work (for the start page), or null. */
+/** The last session's name, time and picture (for the start page), or null. */
 async function _lastSession() {
+  const meta = await _sessionKv('readonly', s => s.get('last-meta'));
+  if (meta) return meta;
+  // Saved before 'last-meta' existed: read the whole session once and keep its summary.
   const rec = await _sessionKv('readonly', s => s.get('last'));
-  return rec && rec.zip ? rec : null;
+  if (!rec || !rec.zip) return null;
+  const m = { name: rec.name, time: rec.time, thumb: rec.thumb };
+  try { await _sessionKv('readwrite', s => s.put(m, 'last-meta')); } catch { /* shown anyway */ }
+  return m;
 }
 
 async function _resumeSession() {
-  const rec = await _lastSession();
-  if (!rec) return;
+  const rec = await _sessionKv('readonly', s => s.get('last'));
+  if (!rec || !rec.zip) return;
   await importProject(new File([rec.zip], (rec.name || 'session') + '.bumpmesh'), { mode: 'all', session: true });
   await _restoreSessionVariants(rec);
   let data = null;
@@ -7142,6 +7158,7 @@ async function _swapModel(id) {
   const e = _models.items.find(m => m.id === id);
   if (!e || id === _models.activeId || _modelSwapping || !e.stl) return false;
   _captureActiveModel();
+  _storeActiveLayer();   // else _materialiseActiveLayer below restores stale layer settings (mode back to the old one)
   _modelSwapping = true;
   try {
     if (!(await handleModelFile(new File([e.stl], `${e.name}.stl`, { type: 'application/octet-stream' })))) return false;
@@ -7299,7 +7316,7 @@ initStartPage({
   openFile: (file) => importProject(file, { mode: 'all' }),
   lastSession: _lastSession,
   resumeSession: _resumeSession,
-  forgetSession: () => _sessionKv('readwrite', s => s.delete('last')),
+  forgetSession: () => _sessionKv('readwrite', (s) => { s.delete('last-meta'); return s.delete('last'); }),
 });
 initPersonal({
   t,

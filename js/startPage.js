@@ -170,6 +170,7 @@ export async function render() {
     }));
   }
   $('start-recent-empty').classList.toggle('hidden', !!items.length);
+  $('start-page').classList.remove('loading');
 }
 
 /** The last session, big at the top: its picture, Resume and Start fresh. */

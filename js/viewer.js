@@ -589,6 +589,10 @@ export function initViewer(canvas) {
   };
   renderer.domElement.addEventListener('pointerdown', stopTurntable);
   renderer.domElement.addEventListener('wheel', stopTurntable, { passive: true });
+  // Personal: grabbing the view ends a view change's turn where it is.
+  const stopViewTween = () => { _viewTween = null; };
+  renderer.domElement.addEventListener('pointerdown', stopViewTween);
+  renderer.domElement.addEventListener('wheel', stopViewTween, { passive: true });
 
   _initSpaceMouse(stopTurntable);
 
@@ -597,10 +601,12 @@ export function initViewer(canvas) {
     requestAnimationFrame(animate);
     if (_turntable) _stepTurntable();
     if (_spaceMouse.index !== -1) _stepSpaceMouse();
+    if (_viewTween) _stepViewTween();
     controls.update();
     if (_needsRender) {
       _needsRender = false;
       renderer.render(scene, camera);
+      for (const fn of _afterRender) fn(camera);
     }
   })();
 }
@@ -1041,18 +1047,53 @@ const _VIEW_DIRS = {
 };
 export const VIEW_NAMES = Object.keys(_VIEW_DIRS);
 
-/** Snap the camera to a standard view around the orbit target, keeping the distance and zoom. */
-export function setViewDirection(name) {
-  const d = _VIEW_DIRS[name];
+// Personal: a view change turns the camera over this long instead of jumping.
+const _VIEW_TWEEN_MS = 280;
+let _viewTween = null;   // { t0, from, rot, dist, fromTarget, toTarget } while turning
+const _tweenQ = new THREE.Quaternion();
+
+/**
+ * Turn the camera to a standard view (a VIEW_NAMES name, or a direction from the
+ * model towards the camera), centred on the model, keeping the distance and zoom.
+ */
+export function setViewDirection(view) {
+  const d = typeof view === 'string' ? _VIEW_DIRS[view] : view;
   if (!d || !camera) return;
   const dir = new THREE.Vector3(...d).normalize();
-  const dist = Math.max(camera.position.distanceTo(controls.target), 1e-3);
-  camera.up.set(0, 0, 1);
-  camera.position.copy(controls.target).addScaledVector(dir, dist);
-  camera.lookAt(controls.target);
-  controls.update();
-  requestRender();
+  // Straight up or down: a hair off the pole, like the named views.
+  if (Math.abs(dir.z) > Math.cos(_POLAR_EPS)) dir.set(..._VIEW_DIRS[dir.z > 0 ? 'top' : 'bottom']).normalize();
+  const toTarget = controls.target.clone();
+  if (currentMesh) {
+    const geo = currentMesh.geometry;
+    if (!geo.boundingBox) geo.computeBoundingBox();
+    geo.boundingBox.getCenter(toTarget).applyMatrix4(currentMesh.matrixWorld);
+  }
+  const from = camera.position.clone().sub(controls.target);
+  const dist = Math.max(from.length(), 1e-3);
+  from.divideScalar(dist);
+  _viewTween = {
+    t0: performance.now(), from, dist, fromTarget: controls.target.clone(), toTarget,
+    rot: new THREE.Quaternion().setFromUnitVectors(from, dir),
+  };
+  _needsRender = true;
 }
+
+function _stepViewTween() {
+  const tw = _viewTween;
+  const k = Math.min((performance.now() - tw.t0) / _VIEW_TWEEN_MS, 1);
+  const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(2 - 2 * k, 3) / 2;   // ease in-out
+  _tweenQ.identity().slerp(tw.rot, e);
+  controls.target.lerpVectors(tw.fromTarget, tw.toTarget, e);
+  camera.up.set(0, 0, 1);
+  camera.position.copy(tw.from).applyQuaternion(_tweenQ).multiplyScalar(tw.dist).add(controls.target);
+  camera.lookAt(controls.target);
+  if (k >= 1) _viewTween = null;
+  _needsRender = true;
+}
+
+// Personal: called after each frame of the 3D view is drawn (the nav cube follows it).
+const _afterRender = [];
+export function onAfterRender(fn) { _afterRender.push(fn); }
 
 /**
  * Render the model in the iso view, filling the frame, and return it as a PNG blob.

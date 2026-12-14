@@ -5,6 +5,7 @@
 
 import * as THREE from 'three';
 import { scaleMmToRelative } from './mapping.js';
+import { sampleProfileSurface } from './profileV.js';
 
 // Preview colours (linear 0..1 RGB), changeable at runtime (setPreviewColors).
 const _previewColors = {
@@ -94,6 +95,9 @@ const sharedGLSL = /* glsl */`
   uniform sampler2D profileTex;
   uniform float     profileOn;
   uniform vec4      profileDims;     // nr, nz, cell (mm), zMin (mm, relative to centre)
+
+  uniform float     profileAttrOn;   // 1 = V comes from the per-vertex profV attribute (exact surface lookup)
+  float gProfV = 0.0;                // this vertex's / fragment's profV
 
   // Weighted bilinear lookup; mirrors sampleProfile in profileV.js.
   float profileV(float rho, float z) {
@@ -260,7 +264,8 @@ const sharedGLSL = /* glsl */`
       float u_sph = atan(rel.y, rel.x) / TWO_PI + 0.5;
       float v_sph = rel.z / refV + 0.5;
       if (profileOn > 0.5) {
-        v_sph = (profileV(length(rel.xy), rel.z) - 0.5 * boundsSize.z) / refV + 0.5;
+        float pv = profileAttrOn > 0.5 ? gProfV : profileV(length(rel.xy), rel.z);
+        v_sph = (pv - 0.5 * boundsSize.z) / refV + 0.5;
       }
 
       float seamBand = seamBandWidth * 0.1;
@@ -342,6 +347,8 @@ const vertexShader = /* glsl */`
   attribute vec4  layerMask;      // per-layer user mask (0 = excluded, 1 = textured, between = soft brush)
   attribute vec4  layerFalloff;   // per-layer boundary falloff (0 at a mask edge → 1 beyond the falloff distance)
   attribute float boundaryMaskTypeAttr;
+  attribute float profV;          // Spherical (Adaptive): V from the exact surface lookup (profileV.js)
+  varying float vProfV;
 
   varying vec3  vModelPos;    // ORIGINAL model-space position → UV computation in fragment
   varying vec3  vModelNormal; // model-space face normal       → stable UV blending
@@ -373,6 +380,8 @@ const vertexShader = /* glsl */`
     vLayerFalloff = layerFalloff;
     vAngleMask    = angleMask;
     vMaskType     = boundaryMaskTypeAttr;
+    gProfV = profV;
+    vProfV = profV;
 
     if (useDisplacement == 1) {
       float h = compositeHeight(position, safeN, safeN, layerMask * layerFalloff * angleMask);
@@ -423,6 +432,7 @@ const fragmentShader = /* glsl */`
   varying vec4  vLayerFalloff;
   varying float vAngleMask;
   varying float vMaskType;
+  varying float vProfV;
 
   #include <clipping_planes_pars_fragment>
 
@@ -447,6 +457,7 @@ const fragmentShader = /* glsl */`
   }
 
   void main() {
+    gProfV = vProfV;
     // Flip normal for back faces so flipped-winding geometry still lights correctly.
     vec3 N = normalize(vNormal) * (gl_FrontFacing ? 1.0 : -1.0);
 
@@ -673,6 +684,7 @@ export function updateMaterial(material, layers, settings) {
   u.printZScale.value      = settings.printZScale      ?? 1;
   const prof = b.profile || null;
   u.profileOn.value = prof ? 1 : 0;
+  u.profileAttrOn.value = prof && prof.sDist ? 1 : 0;
   if (prof) {
     u.profileTex.value = _profileTexture(prof);
     u.profileDims.value.set(prof.nr, prof.nz, prof.cell, prof.zMin);
@@ -719,6 +731,7 @@ function buildUniforms() {
     printZScale:      { value: 1 },
     profileTex:       { value: createFallbackDataTexture() },
     profileOn:        { value: 0 },
+    profileAttrOn:    { value: 0 },
     profileDims:      { value: new THREE.Vector4(1, 1, 1, 0) },
     boundaryEdgeTex:      { value: createFallbackDataTexture() },
     boundaryEdgeCount:    { value: 0 },
@@ -749,6 +762,27 @@ function _fallbackTexture() {
   t.wrapS = t.wrapT = THREE.RepeatWrapping;
   _fallback = t;
   return t;
+}
+
+const _profAttrCache = new WeakMap();   // geometry → { prof, center, version, count } the attribute was built for
+/** Give `geometry` the per-vertex `profV` attribute (exact profile V at each vertex) the shader reads; no-op when current. */
+export function setProfileAttr(geometry, prof, center) {
+  const pos = geometry && geometry.attributes.position;
+  if (!pos || !prof || !prof.sDist) return;
+  const c = _profAttrCache.get(geometry);
+  if (c && c.prof === prof && c.cx === center.x && c.cy === center.y && c.cz === center.z
+      && c.version === pos.version && c.count === pos.count && geometry.attributes.profV) return;
+  let attr = geometry.getAttribute('profV');
+  if (!attr || attr.array.length !== pos.count) {
+    attr = new THREE.BufferAttribute(new Float32Array(pos.count), 1);
+    geometry.setAttribute('profV', attr);
+  }
+  const a = attr.array;
+  for (let i = 0; i < pos.count; i++) {
+    a[i] = sampleProfileSurface(prof, pos.getX(i) - center.x, pos.getY(i) - center.y, pos.getZ(i) - center.z);
+  }
+  attr.needsUpdate = true;
+  _profAttrCache.set(geometry, { prof, cx: center.x, cy: center.y, cz: center.z, version: pos.version, count: pos.count });
 }
 
 // One float texture per profile grid (profileV.js), made on first use.

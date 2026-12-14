@@ -232,7 +232,18 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
       l._softMax = l.exclude ? new Float32Array(uniqueCount) : null;
       l._hardPos = l.hardFaces ? new Uint8Array(uniqueCount) : null;
     }
+    // The same hard mask per crease group (see the crease fold below).
+    l._hardGroup = creases && l._hardPos ? new Uint8Array(creases.groupCount) : null;
   }
+  // On a sharp crease a masked face pins only its own group, not the whole
+  // position: the textured face keeps its full height right up to the edge
+  // and the mitre slides the edge along the masked face's plane, which stays
+  // flat and in place. Pinning the position instead dragged the textured
+  // face's last row of triangles back to zero, a slanted band along every
+  // masked edge (the visible ring at stacked parts' joints). "Don't modify
+  // untextured surfaces" keeps the position pinned: its stitch puts the
+  // original edge back anyway.
+  const pinCreaseGroups = !settings.preserveUntextured;
 
   for (let t = 0; t < count; t += 3) {
     vA.fromBufferAttribute(posAttr, t);
@@ -330,6 +341,8 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
         creases.inZ[k] += cenZ - c.z;
         creases.area[k] += faceArea;
         if (faceMasked) creases.masked[k] += faceArea;
+        if (userExcluded) creases.excl[k] = 1;
+        for (const l of layers) if (l._hardGroup && l.hardFaces[t / 3]) l._hardGroup[k] = 1;
       }
     }
   }
@@ -485,6 +498,8 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
     // hard mask. The legacy layer's hard mask is excludedPos itself.
     const hardPos = layer._hardPos;
     const isPinned = (id) => (excludedPos && excludedPos[id] === 1) || (hardPos && hardPos[id] === 1);
+    const hardGroup = layer._hardGroup;
+    const isGroupPinned = (k) => creases.excl[k] === 1 || (hardGroup && hardGroup[k] === 1);
 
     const falloffArr = _buildFalloffField(
       layer, lset, uniqueCount, maskedFracMasked, maskedFracTotal, isPinned, idPosX, idPosY, idPosZ);
@@ -615,10 +630,11 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
       for (let s = 0; s < creases.count; s++) {
         if (!creases.active[s]) continue;
         const vid = creases.vidOf[s];
-        const pinned = isPinned(vid);
+        const posPinned = isPinned(vid);
         const falloffFactor = falloffArr ? falloffArr[vid] : 1.0;
         for (let g = 0; g < creases.groups[s]; g++) {
           const k = creases.start[s] + g;
+          const pinned = pinCreaseGroups ? isGroupPinned(k) : posPinned;
           const gArea = creases.area[k];
           const maskedFrac = gArea > 0 ? creases.masked[k] / gArea : 0;
           const centeredGrey = symmetric ? (groupGrey[k] - 0.5) : groupGrey[k];
@@ -636,7 +652,7 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
       }
     }
 
-    layer._softMax = null; layer._hardPos = null;
+    layer._softMax = null; layer._hardPos = null; layer._hardGroup = null;
     layer._zoneAreaX = layer._zoneAreaY = layer._zoneAreaZ = null;
     if (onProgress) onProgress(0.5 * (li + 1) / layers.length);
   }
@@ -761,6 +777,7 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
 //                       normal sum, face area, angle-masked area, and the sum
 //                       of (triangle centroid − position) — which way the
 //                       group's faces lie. Filled by Pass 1.
+//   excl[k]             the group has a user-excluded face (pins the group)
 // _finishCreases then keeps only the sharp ones.
 function _findCreases(nrmAttr, vertexId, uniqueCount) {
   const count = vertexId.length;
@@ -817,7 +834,7 @@ function _findCreases(nrmAttr, vertexId, uniqueCount) {
     count: nCand, slotOf, vidOf, groupOf, groups, start, groupCount: n,
     nrmX: new Float64Array(n), nrmY: new Float64Array(n), nrmZ: new Float64Array(n),
     inX: new Float64Array(n), inY: new Float64Array(n), inZ: new Float64Array(n),
-    area: new Float64Array(n), masked: new Float64Array(n),
+    area: new Float64Array(n), masked: new Float64Array(n), excl: new Uint8Array(n),
     active: null, extraStart: null, extraNodes: 0,
   };
 }

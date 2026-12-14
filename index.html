@@ -154,6 +154,23 @@
             <button type="button" class="excl-seg-btn" data-pivot="center" title="Dragging always turns the view around the middle of the model, wherever you press">Model centre</button>
           </div>
         </div>
+        <div class="pds-row">
+          <span class="pds-label">View buttons</span>
+          <div id="pds-view-nav-seg" class="excl-seg" role="group" aria-label="View buttons">
+            <button type="button" class="excl-seg-btn" data-nav="words" title="A bar at the top of the view: Front, Back, Left, ...">Words</button>
+            <button type="button" class="excl-seg-btn" data-nav="icons" title="The same bar with a little cube per view instead of its name">Icons</button>
+            <button type="button" class="excl-seg-btn" data-nav="cube" title="A navigation cube that turns with the view: click a face, edge or corner to look at it">Cube</button>
+          </div>
+        </div>
+        <div class="pds-row" id="pds-cube-corner-row">
+          <span class="pds-label">Cube position</span>
+          <div id="pds-cube-corner-seg" class="excl-seg" role="group" aria-label="Cube position">
+            <button type="button" class="excl-seg-btn" data-corner="top-left" title="Top left of the view" aria-label="Top left">&#8598;</button>
+            <button type="button" class="excl-seg-btn" data-corner="top-right" title="Top right of the view" aria-label="Top right">&#8599;</button>
+            <button type="button" class="excl-seg-btn" data-corner="bottom-left" title="Bottom left of the view" aria-label="Bottom left">&#8601;</button>
+            <button type="button" class="excl-seg-btn" data-corner="bottom-right" title="Bottom right of the view" aria-label="Bottom right">&#8600;</button>
+          </div>
+        </div>
         <label class="checkbox-label pds-check">
           <input type="checkbox" id="pds-show-options" checked />
           <span>Show view options (wireframe, section, colours)</span>
@@ -239,7 +256,7 @@
           <div class="drop-box" data-drop="new"><strong>Open as new project</strong><span>Closes the current project</span></div>
         </div>
         <!-- Start page: shown until a project is open (js/startPage.js) -->
-        <div id="start-page" class="start-page">
+        <div id="start-page" class="start-page loading">
           <div class="start-main">
             <div id="start-resume" class="start-resume hidden"></div>
             <h2 class="start-h">Recent projects</h2>
