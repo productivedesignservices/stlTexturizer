@@ -36,7 +36,7 @@ import { PaintTree } from './paintTree.js';
 import { runFastDiagnostics, runExpensiveDiagnostics,
          getEdgePositions } from './meshValidation.js';
 import { t, tHtml, initLang, setLang, getLang, applyTranslations, TRANSLATIONS } from './i18n.js';
-import { getScaleReferenceLengths, scaleMmToRelative } from './mapping.js';
+import { getScaleReferenceLengths, scaleMmToRelative, modularFits } from './mapping.js';
 import { QuantizedPointMap } from './meshIndex.js';
 import { APP_VERSION } from './version.js';
 import { setDownloadSink, getDownloadSink } from './exporter.js';
@@ -79,7 +79,7 @@ function _attachProfile(b, geo = currentGeometry, layerSettings = layers.map((L,
   // Modular stacking (personal.js "Line up parts"): refit V so the seat and top
   // joint rings both fall on the texture's tile seam, like the cylinder's height fit.
   const mod = b.modular, base = b.profile;
-  if (mod && base && flat && mod.pitch > 0 && Math.abs(Math.cos((Number(flat.rotation) || 0) * Math.PI / 180)) > 0.999) {
+  if (mod && base && flat && mod.pitch > 0 && modularFits(flat.rotation)) {
     const { refV } = getScaleReferenceLengths(7, flat, b);
     const tile = refV * scaleMmToRelative(7, flat, b).v / (flat.textureAspectV ?? 1);
     const seatV = -0.5 * (refV - b.size.z);   // V where the texture row is 0 (see mapping.js)
@@ -6176,8 +6176,11 @@ async function _restoreSessionVariants(rec) {
   });
 }
 
-/** The last session's work (for the start page), or null. */
+/** The last session's name, time and picture (for the start page), or null. */
 async function _lastSession() {
+  const meta = await _sessionKv('readonly', s => s.get('last-meta'));
+  if (meta) return meta;
+  // Saved before 'last-meta' existed: read the whole session once and keep its summary.
   const rec = await _sessionKv('readonly', s => s.get('last'));
   if (!rec || !rec.zip) return null;
   const m = { name: rec.name, time: rec.time, thumb: rec.thumb };
@@ -6190,9 +6193,6 @@ async function _resumeSession() {
   if (!rec || !rec.zip) return;
   await importProject(new File([rec.zip], (rec.name || 'session') + '.bumpmesh'), { mode: 'all', session: true });
   await _restoreSessionVariants(rec);
-  const meta = await _sessionKv('readonly', s => s.get('last-meta'));
-  if (meta) return meta;
-  // Saved before 'last-meta' existed: read the whole session once and keep its summary.
   let data = null;
   try { data = JSON.parse(strFromU8(unzipSync(rec.zip, { filter: f => f.name === 'settings.json' })['settings.json'])); } catch { /* none */ }
   for (const fn of _sessionRestoredHooks) await fn(data);
@@ -7158,6 +7158,7 @@ async function _swapModel(id) {
   const e = _models.items.find(m => m.id === id);
   if (!e || id === _models.activeId || _modelSwapping || !e.stl) return false;
   _captureActiveModel();
+  _storeActiveLayer();   // else _materialiseActiveLayer below restores stale layer settings (mode back to the old one)
   _modelSwapping = true;
   try {
     if (!(await handleModelFile(new File([e.stl], `${e.name}.stl`, { type: 'application/octet-stream' })))) return false;
@@ -7174,7 +7175,6 @@ async function _swapModel(id) {
     updateCylinderUIVisibility();
     if (e.paint && paintTree) {
       _syncTreeLayers();
-  _storeActiveLayer();   // else _materialiseActiveLayer below restores stale layer settings (mode back to the old one)
       if (!paintTree.deserialize(e.paint)) console.warn('Saved paint does not match the model');
       _syncTreeLayers();
     }

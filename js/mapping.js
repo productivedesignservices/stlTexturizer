@@ -57,6 +57,17 @@ export function getScaleReferenceLengths(mode, settings, bounds) {
 }
 
 /**
+ * Whether modular stacking can fit the texture at this rotation (degrees).
+ * The texture is scaled, then turned in texture space, so at 0/90/180/270°
+ * the vertical repeat is still the V scale and its tile seams stay level:
+ * turning only changes which way the image runs. Other angles tilt the seams.
+ */
+export function modularFits(rotation) {
+  const q = (Number(rotation) || 0) / 90;
+  return Math.abs(q - Math.round(q)) < 0.001;
+}
+
+/**
  * Convert absolute mm tile sizes to the mode's relative scale factors.
  *
  * bounds.modular (optional, a modular stacking frame whose min.z is the part's
@@ -64,8 +75,8 @@ export function getScaleReferenceLengths(mode, settings, bounds) {
  * repeats fits the pitch (seat → where the next part rests), so every joint of
  * a stack meets the texture at the same phase whatever the parts' order; with
  * positions > 1 (cylindrical and spherical modes, where U runs around Z) the repeats around are a multiple of it, so
- * a part rotated by one position still lines up. Applies when the texture is
- * not turned sideways (V runs along z).
+ * a part rotated by one position still lines up. The pitch fit needs the
+ * texture turned by a whole quarter turn (see modularFits).
  */
 export function scaleMmToRelative(mode, settings, bounds) {
   const { refU, refV } = getScaleReferenceLengths(mode, settings, bounds);
@@ -73,8 +84,7 @@ export function scaleMmToRelative(mode, settings, bounds) {
   let sv = Math.max(Number(settings.scaleV) || 1e-6, 1e-6);
   const mod = bounds && bounds.modular;
   if (mod) {
-    const rot = ((Number(settings.rotation) || 0) * Math.PI) / 180;
-    if (mod.pitch > 0 && Math.abs(Math.cos(rot)) > 0.999) {
+    if (mod.pitch > 0 && modularFits(settings.rotation)) {
       sv = mod.pitch / Math.max(1, Math.round(mod.pitch / sv));
     }
     if (mod.positions > 1 && (mode === MODE_CYLINDRICAL || mode === MODE_SPHERICAL || mode === MODE_SPHERICAL_FLAT)) {
