@@ -407,6 +407,46 @@ html[data-hide-hint] .viewport-controls-hint { display: none; }
 .vs-btn:hover { background: var(--pl-track-hot); }
 .vs-btn:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 1px; }
 @media (max-width: 900px) { .view-snap { display: none; } }
+/* Settings > View buttons (navCube.js): words, icons or the navigation cube. */
+.vs-ico { display: none; }
+html[data-view-nav="icons"] .vs-ico { display: block; }
+.vs-ico-face { fill: var(--accent-hover); }
+html[data-view-nav="icons"] .vs-word { display: none; }
+html[data-view-nav="icons"] .vs-btn { padding: 3px 7px; line-height: 0; }
+html[data-view-nav="cube"] .view-snap { display: none; }
+/* Its corner: Settings > Cube position (html[data-nav-cube-corner]); navCube.js
+   placeCube moves it clear of any floating box already there. */
+.nav-cube {
+  display: none;
+  position: absolute;
+  bottom: var(--gap);
+  left: var(--gap);
+  z-index: 5;
+  width: 128px;
+  height: 128px;
+}
+html[data-view-nav="cube"] .nav-cube { display: block; }
+html[data-nav-cube-corner$="right"] .nav-cube { left: auto; right: calc(var(--view-right) + var(--gap)); }
+html:not([data-view-nav="cube"]) #pds-cube-corner-row { display: none; }
+.nav-cube canvas { display: block; width: 128px; height: 128px; }
+.nav-cube-home {
+  position: absolute;
+  top: 0;
+  left: -6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  background: var(--panel-bg-plain);
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  color: var(--text);
+  cursor: pointer;
+}
+.nav-cube-home:hover { color: var(--accent-hover); }
+.nav-cube-home:focus-visible { outline: 2px solid var(--accent-hover); outline-offset: 1px; }
 .vp-btn {
   display: flex;
   align-items: center;

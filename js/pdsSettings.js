@@ -15,7 +15,8 @@
  *    accent, hover and glow from it), Dark / Light (drives main.js's hidden
  *    #theme-toggle so the viewer follows), Language (main.js fills .lang-seg).
  *  - 3D view: Rotate around the point pressed on (the default) or the
- *    model's centre (viewer.js setOrbitPivotMode).
+ *    model's centre (viewer.js setOrbitPivotMode). View buttons: the bar of
+ *    standard views in words or icons, or a navigation cube (navCube.js).
  *  - Profiles: named sets of settings, kept in this browser (IndexedDB). A
  *    profile is the settings-only .bumpmesh the Export already writes as
  *    "_shared settings" (no model, no paint), so loading one is a
@@ -39,6 +40,7 @@
  */
 
 import { setViewInset, setViewerTheme, setOrbitPivotMode } from './viewer.js';
+import { setViewNavMode, setNavCubeCorner } from './navCube.js';
 
 const LS = 'bm-pds-';
 const ACCENT_KEY = LS + 'accent';          // also read by index.html's pre-paint script
@@ -46,6 +48,8 @@ const DEFAULT_KEY = LS + 'default-profile';
 const STYLE_KEY = LS + 'style';              // also read by index.html: gradient (default) | matte | glass
 const MODEL_COLORS_KEY = LS + 'model-colors';  // theme (default) | material
 const PIVOT_KEY = LS + 'pivot';              // surface (default) | center
+const VIEW_NAV_KEY = LS + 'view-nav';        // words (default) | icons | cube
+const CUBE_CORNER_KEY = LS + 'cube-corner';  // bottom-left (default) | top-left | top-right | bottom-right
 const HIDE_OPTIONS_KEY = LS + 'hide-options';  // 1 = the view options box is hidden
 const HIDE_HINT_KEY = LS + 'hide-hint';      // 1 = the mouse-controls hint is hidden
 const HIDE_STATS_KEY = LS + 'hide-stats';    // 1 = the part stats are hidden
@@ -226,6 +230,47 @@ function initPivot() {
     sync();
   });
   sync();
+}
+
+// 3D view > View buttons: the bar in words or icons, or the navigation cube.
+function initViewNav() {
+  const seg = $('pds-view-nav-seg');
+  const sync = () => {
+    const mode = lsGet(VIEW_NAV_KEY, 'words');
+    setViewNavMode(mode);
+    const now = document.documentElement.dataset.viewNav;
+    for (const b of seg.querySelectorAll('button')) {
+      const on = b.dataset.nav === now;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  };
+  seg.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-nav]');
+    if (!b) return;
+    lsSet(VIEW_NAV_KEY, b.dataset.nav === 'words' ? null : b.dataset.nav);
+    sync();
+  });
+  sync();
+
+  // Cube position: which corner of the view (the row shows only with the cube).
+  const corners = $('pds-cube-corner-seg');
+  const syncCorner = () => {
+    setNavCubeCorner(lsGet(CUBE_CORNER_KEY, 'bottom-left'));
+    const now = document.documentElement.dataset.navCubeCorner;
+    for (const b of corners.querySelectorAll('button')) {
+      const on = b.dataset.corner === now;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-pressed', String(on));
+    }
+  };
+  corners.addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-corner]');
+    if (!b) return;
+    lsSet(CUBE_CORNER_KEY, b.dataset.corner === 'bottom-left' ? null : b.dataset.corner);
+    syncCorner();
+  });
+  syncCorner();
 }
 
 // 3D view > Show controls hint / Show part stats (html[data-hide-hint|stats]).
@@ -670,6 +715,7 @@ export function initSettingsMenu(app) {
   initAppearance();
   initModelColors();
   initPivot();
+  initViewNav();
   initViewToggles();
   refreshViewer();   // the 3D view in the saved style's colours
   const profiles = initProfiles(app, toast);
