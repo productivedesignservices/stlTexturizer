@@ -7169,16 +7169,17 @@ async function _swapModel(id) {
       refineLenVal.value = e.refineLength;
       refineLenVal.dispatchEvent(new Event('change', { bubbles: true }));
     }
-    settings.cylinderCenterX = e.cyl?.x ?? null;
-    settings.cylinderCenterY = e.cyl?.y ?? null;
-    settings.cylinderRadius  = e.cyl?.r ?? null;
-    updateCylinderUIVisibility();
     if (e.paint && paintTree) {
       _syncTreeLayers();
       if (!paintTree.deserialize(e.paint)) console.warn('Saved paint does not match the model');
       _syncTreeLayers();
     }
     _materialiseActiveLayer();
+    // After the layer restore: its snapshot still holds the previous model's axis.
+    settings.cylinderCenterX = e.cyl?.x ?? null;
+    settings.cylinderCenterY = e.cyl?.y ?? null;
+    settings.cylinderRadius  = e.cyl?.r ?? null;
+    updateCylinderUIVisibility();
     _renderLayerStrip();
     refreshExclusionOverlay();
     updatePreview();
