@@ -234,6 +234,7 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
     }
     // The same hard mask per crease group (see the crease fold below).
     l._hardGroup = creases && l._hardPos ? new Uint8Array(creases.groupCount) : null;
+    l._softGroup = creases && l._softMax ? new Float32Array(creases.groupCount) : null;
   }
   // On a sharp crease a masked face pins only its own group, not the whole
   // position: the textured face keeps its full height right up to the edge
@@ -342,7 +343,13 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
         creases.area[k] += faceArea;
         if (faceMasked) creases.masked[k] += faceArea;
         if (userExcluded) creases.excl[k] = 1;
-        for (const l of layers) if (l._hardGroup && l.hardFaces[t / 3]) l._hardGroup[k] = 1;
+        for (const l of layers) {
+          if (l._hardGroup && l.hardFaces[t / 3]) l._hardGroup[k] = 1;
+          if (l._softGroup) {
+            const se = l.legacy ? l._seAttr.getX(t + v) : l.exclude[t + v];
+            if (se > l._softGroup[k]) l._softGroup[k] = se;
+          }
+        }
       }
     }
   }
@@ -631,28 +638,31 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
         if (!creases.active[s]) continue;
         const vid = creases.vidOf[s];
         const posPinned = isPinned(vid);
-        const falloffFactor = falloffArr ? falloffArr[vid] : 1.0;
+        // A falloff boundary ramps to 0 on every side, or the edge stands proud of its neighbours.
+        const mf = maskedFracTotal[vid] > 0 ? maskedFracMasked[vid] / maskedFracTotal[vid] : 0;
+        const falloffFactor = !falloffArr ? 1.0 : (posPinned || (mf > 0 && mf < 1)) ? 0 : falloffArr[vid];
         for (let g = 0; g < creases.groups[s]; g++) {
           const k = creases.start[s] + g;
           const pinned = pinCreaseGroups ? isGroupPinned(k) : posPinned;
+          const soft = !softMax ? 0 : pinCreaseGroups ? layer._softGroup[k] : softMax[vid];
           const gArea = creases.area[k];
           const maskedFrac = gArea > 0 ? creases.masked[k] / gArea : 0;
           const centeredGrey = symmetric ? (groupGrey[k] - 0.5) : groupGrey[k];
           let disp = pinned ? 0 : falloffFactor * (1 - maskedFrac) * centeredGrey * amplitude;
-          if (softMax) disp *= 1 - softMax[vid];
+          disp *= 1 - soft;
           if (li === 0) {
             groupAcc[k] = disp;
           } else if (blendAdd) {
             groupAcc[k] += disp;
           } else {
-            const cover = pinned ? 0 : (softMax ? 1 - softMax[vid] : 1);
+            const cover = pinned ? 0 : 1 - soft;
             groupAcc[k] = groupAcc[k] * (1 - cover) + disp;
           }
         }
       }
     }
 
-    layer._softMax = null; layer._hardPos = null; layer._hardGroup = null;
+    layer._softMax = null; layer._hardPos = null; layer._hardGroup = layer._softGroup = null;
     layer._zoneAreaX = layer._zoneAreaY = layer._zoneAreaZ = null;
     if (onProgress) onProgress(0.5 * (li + 1) / layers.length);
   }
