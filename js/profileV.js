@@ -410,9 +410,7 @@ export function fitProfileToJoints(prof, seatZ, topZ, tile, seatV) {
   return { ...prof, data: out, sDist };
 }
 
-// Spatial index over the profile's triangles, built on first lookup. Keyed by
-// the (shared, clonable) sTris array, so joint-fitted copies reuse it and a
-// structured-cloned profile in a worker rebuilds its own.
+// Keyed by the shared sTris array: joint-fitted copies reuse the index, a worker's cloned profile rebuilds it.
 const _surfIndex = new WeakMap();
 function surfIndex(p) {
   let ix = _surfIndex.get(p.sTris);
@@ -460,11 +458,7 @@ function surfIndex(p) {
   return ix;
 }
 
-/**
- * V at the nearest point of the actual surface (barycentric blend of the
- * per-vertex profile distance); x, y, z relative to the projection centre.
- * Unlike the grid it cannot mix two surfaces that share a (rho, z) cell.
- */
+/** V at the nearest surface point (x, y, z from the projection centre); unlike the grid, never mixes surfaces sharing a cell. */
 export function sampleProfileSurface(p, x, y, z) {
   if (!p.sTris || !p.sTris.length || !p.sDist) return sampleProfile(p, Math.hypot(x, y), z);
   const ix = surfIndex(p);

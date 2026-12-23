@@ -510,10 +510,7 @@ function stackDatums(pos, axis) {
   return { seat, pitch: Math.max(0, rim - seat) };
 }
 
-/**
- * The part's rotation axis (file XY) from its round rims: a circle fit to the vertices on the seat and
- * top planes, keeping only the dominant radii so tabs and notches don't pull it. Null if there are too few.
- */
+/** Rotation axis (file XY) from the round rims, dominant radii only so tabs and notches don't pull it; null if too few. */
 function fitAxis(pos, seat, top, { useSeat = true, useTop = true } = {}) {
   let pts = [];
   for (let i = 0; i < pos.length; i += 3) {

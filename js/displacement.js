@@ -236,14 +236,7 @@ export function applyDisplacementLayers(geometry, layers, settings, bounds, onPr
     l._hardGroup = creases && l._hardPos ? new Uint8Array(creases.groupCount) : null;
     l._softGroup = creases && l._softMax ? new Float32Array(creases.groupCount) : null;
   }
-  // On a sharp crease a masked face pins only its own group, not the whole
-  // position: the textured face keeps its full height right up to the edge
-  // and the mitre slides the edge along the masked face's plane, which stays
-  // flat and in place. Pinning the position instead dragged the textured
-  // face's last row of triangles back to zero, a slanted band along every
-  // masked edge (the visible ring at stacked parts' joints). "Don't modify
-  // untextured surfaces" keeps the position pinned: its stitch puts the
-  // original edge back anyway.
+  // A masked face pins only its crease group (pinning the position leaves a ring at joints), unless preserveUntextured stitches the edge back.
   const pinCreaseGroups = !settings.preserveUntextured;
 
   for (let t = 0; t < count; t += 3) {

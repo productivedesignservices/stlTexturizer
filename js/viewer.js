@@ -1052,10 +1052,7 @@ const _VIEW_TWEEN_MS = 280;
 let _viewTween = null;   // { t0, from, rot, dist, fromTarget, toTarget } while turning
 const _tweenQ = new THREE.Quaternion();
 
-/**
- * Turn the camera to a standard view (a VIEW_NAMES name, or a direction from the
- * model towards the camera), centred on the model, keeping the distance and zoom.
- */
+/** Turn to a VIEW_NAMES name or model-to-camera direction, centring the model and keeping distance and zoom. */
 export function setViewDirection(view) {
   const d = typeof view === 'string' ? _VIEW_DIRS[view] : view;
   if (!d || !camera) return;

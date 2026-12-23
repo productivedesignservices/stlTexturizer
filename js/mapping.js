@@ -56,12 +56,7 @@ export function getScaleReferenceLengths(mode, settings, bounds) {
   }
 }
 
-/**
- * Whether modular stacking can fit the texture at this rotation (degrees).
- * The texture is scaled, then turned in texture space, so at 0/90/180/270°
- * the vertical repeat is still the V scale and its tile seams stay level:
- * turning only changes which way the image runs. Other angles tilt the seams.
- */
+/** Only quarter turns (degrees) keep tile seams level, so modular stacking can fit. */
 export function modularFits(rotation) {
   const q = (Number(rotation) || 0) / 90;
   return Math.abs(q - Math.round(q)) < 0.001;

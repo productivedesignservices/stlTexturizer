@@ -765,7 +765,7 @@ function _fallbackTexture() {
 }
 
 const _profAttrCache = new WeakMap();   // geometry → { prof, center, version, count } the attribute was built for
-/** Give `geometry` the per-vertex `profV` attribute (exact profile V at each vertex) the shader reads; no-op when current. */
+/** Set the shader's per-vertex `profV` (exact profile V); no-op when current. */
 export function setProfileAttr(geometry, prof, center) {
   const pos = geometry && geometry.attributes.position;
   if (!pos || !prof || !prof.sDist) return;

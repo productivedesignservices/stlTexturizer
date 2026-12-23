@@ -3,17 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-/**
- * navCube.js — Personal: how the standard views are offered (Settings > 3D
- * view > View buttons), set on <html data-view-nav>:
- *  - words: the bar at the top of the view with Front, Back, ... (default)
- *  - icons: the same bar with a little cube per view, the face it looks at filled
- *  - cube:  a navigation cube that turns with the view; a click on a face,
- *           edge or corner turns the view to look at it, the house button goes
- *           to the iso view. Settings > Cube position picks its corner of the
- *           view (html data-nav-cube-corner, bottom left by default).
- * Every view change centres the model (viewer.js setViewDirection).
- */
+/** navCube.js — Personal: the standard-view buttons (words, icons or turning cube), per <html data-view-nav>. */
 
 import * as THREE from 'three';
 import { getCamera, onAfterRender, requestRender, setViewDirection } from './viewer.js';
