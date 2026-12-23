@@ -10,7 +10,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { computeUV } from '../js/mapping.js';
+import { computeUV, axisXY } from '../js/mapping.js';
+
+test('axisXY centres the frame on the axis', () => {
+  const f = axisXY({ x: 3, y: -2 }, { x: 10, y: 8 });
+  assert.deepEqual([f.min.x + f.size.x / 2, f.min.y + f.size.y / 2], [3, -2]);
+});
 
 const parts = { Base: 9.0, Bottom: 54.0, Body: 54.005, Top: 42.99, Odd: 47.3 };
 const R = 57, P = 3;

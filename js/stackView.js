@@ -18,6 +18,7 @@
 import { THREE } from './threeCompat.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { getScene } from './viewer.js';
+import { axisXY } from './mapping.js';
 
 const STYLE = `
 .pds-stack { position: fixed; inset: 0; z-index: 9000; display: grid; grid-template-columns: 300px 1fr;
@@ -255,9 +256,10 @@ export function openStackView(app, h) {
 
   function frameFor(p) {
     if (!modular) return { min: p.own.min, size: p.own.size };
+    const xy = axisXY(p.axis, p.xy.size);
     return {
-      min: { x: p.xy.min.x, y: p.xy.min.y, z: p.datums.seat },
-      size: { x: p.xy.size.x, y: p.xy.size.y, z: Math.max(p.datums.pitch, 1) },
+      min: { x: xy.min.x, y: xy.min.y, z: p.datums.seat },
+      size: { x: xy.size.x, y: xy.size.y, z: Math.max(p.datums.pitch, 1) },
       modular: { pitch: p.datums.pitch, positions: steps || 1 },
     };
   }
@@ -615,6 +617,7 @@ export function openStackView(app, h) {
             for (let i = 0; i < p.pos.length; i += 3) p.rMax = Math.max(p.rMax, Math.hypot(p.pos[i] - f.x, p.pos[i + 1] - f.y));
           }
           h.setAxes(axes);
+          buildMaterials();
           layout();
           axisMsg.textContent = msg.join(' · ') + (modular ? '' : ' (shown here only: use Line up parts to texture around them)');
         } }, 'Find axes'),

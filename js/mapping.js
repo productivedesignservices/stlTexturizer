@@ -67,6 +67,11 @@ export function modularFits(rotation) {
   return Math.abs(q - Math.round(q)) < 0.001;
 }
 
+/** XY frame of `size` centred on a rotation axis: the export and the stack view must share it. */
+export function axisXY(axis, size) {
+  return { min: { x: axis.x - size.x / 2, y: axis.y - size.y / 2 }, size };
+}
+
 /**
  * Convert absolute mm tile sizes to the mode's relative scale factors.
  *

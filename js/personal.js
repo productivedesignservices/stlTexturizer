@@ -51,6 +51,7 @@ import { getCamera, getRenderer, getCurrentMesh, setDiagEdges, requestRender, se
 import { initSettingsMenu, modelColors, currentThemeColor, materialColors, modelColorMode } from './pdsSettings.js';
 import { onLogoIcon } from './themedLogo.js';
 import { openStackView } from './stackView.js';
+import { axisXY } from './mapping.js';
 import { rememberProject, setPathOpener } from './startPage.js';
 
 export const EDITION = 'PDS Edition';
@@ -683,7 +684,7 @@ function alignModular(app, cfg, opts = {}) {
   const shared = cfg.xy || fileXY(app);
   const axes = { ...(cfg.axes || {}) };   // per-part fitted axes (file XY), for parts whose files aren't on the shared one
   const fit = axes[app.models.activeId()];
-  const xy = fit ? { min: { x: fit.x - shared.size.x / 2, y: fit.y - shared.size.y / 2 }, size: shared.size } : shared;
+  const xy = fit ? axisXY(fit, shared.size) : shared;
   const axis = { x: xy.min.x + xy.size.x / 2, y: xy.min.y + xy.size.y / 2 };
   const d = stackDatums(pos, axis);
   const seat = opts.seat ?? d.seat, pitch = opts.pitch ?? d.pitch;
