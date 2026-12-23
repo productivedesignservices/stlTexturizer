@@ -10,7 +10,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { computeUV, axisXY } from '../js/mapping.js';
+import { computeUV, axisXY, modularFits } from '../js/mapping.js';
+
+test('modularFits takes whole quarter turns only', () => {
+  for (const r of [0, 90, 180, 270, 360, -90, '90']) assert.ok(modularFits(r), `${r}`);
+  for (const r of [1, 45, 89.5, -30]) assert.ok(!modularFits(r), `${r}`);
+});
 
 test('axisXY centres the frame on the axis', () => {
   const f = axisXY({ x: 3, y: -2 }, { x: 10, y: 8 });
@@ -28,8 +33,8 @@ const dist = (a, b) => { const x = Math.abs(frac(a) - frac(b)); return Math.min(
 const main = (r) => (r.samples ? r.samples.reduce((x, y) => (y.w > x.w ? y : x)) : r);
 
 for (const [mode, name, rotate] of [[3, 'cylindrical', false], [3, 'cylindrical turned 120°', true], [5, 'triplanar', false]]) {
-  test(`every joint is seamless (${name})`, () => {
-    const s = { scaleU: 11, scaleV: 9.3, offsetU: 0, offsetV: 0, rotation: 0, mappingBlend: 0, seamBandWidth: 0, textureAspectU: 1, textureAspectV: 1 };
+  for (const rotation of [0, 90, 180, 270]) test(`every joint is seamless (${name}, texture ${rotation}°)`, () => {
+    const s = { scaleU: 11, scaleV: 9.3, offsetU: 0, offsetV: 0, rotation, mappingBlend: 0, seamBandWidth: 0, textureAspectU: 1, textureAspectV: 1 };
     let worst = 0;
     for (const pl of Object.values(parts)) for (const pu of Object.values(parts)) {
       for (let k = 0; k < 360; k += 7) {

@@ -1627,4 +1627,4 @@ export async function initPersonal(app) {
 }
 
 // For tests (debug harness): pure helpers.
-export const _test = { locateInAssembly, stackAssembly, stackDatums, countTabs, sharpEdges, ringAt, parseSTL, safe };
+export const _test = { locateInAssembly, stackAssembly, stackDatums, fitAxis, countTabs, sharpEdges, ringAt, parseSTL, safe };
