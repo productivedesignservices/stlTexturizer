@@ -9,6 +9,6 @@
 - [x] `js/stackView.js:259` (b58681a): `frameFor(p)` uses the shared `p.xy`, not the fitted `p.axis`, and "Find axes" (618) runs `layout()` without `buildMaterials()`. The stack preview textures around a different axis than the export (`personal.js:686`).
 - [x] Long comments break the one-line rule: `displacement.js:238-245`, `navCube.js:6-16`, `viewer.js:1055-1058`, `mapping.js:59-64` (`modularFits`), `profileV.js` (`sampleProfileSurface`, `surfIndex`), `personal.js:512-515` (`fitAxis`), `previewMaterial.js` (`setProfileAttr`).
 - [x] Add tests: `sampleProfileSurface`, `fitAxis`, and `modularFits` at non-zero quarter turns (`tests/modular.test.mjs` only covers rotation 0).
-- [ ] [opus] Check `setProfileAttr` speed: it runs a nearest-triangle search per vertex on the main thread each time the profile changes, which may freeze large previews.
+- [x] [opus] Check `setProfileAttr` speed: it runs a nearest-triangle search per vertex on the main thread each time the profile changes, which may freeze large previews.
 
 ## Tasks

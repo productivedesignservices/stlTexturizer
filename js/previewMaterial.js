@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { scaleMmToRelative } from './mapping.js';
 import { sampleProfileSurface } from './profileV.js';
+import { QuantizedPointMap } from './meshIndex.js';
 
 // Preview colours (linear 0..1 RGB), changeable at runtime (setPreviewColors).
 const _previewColors = {
@@ -764,25 +765,34 @@ function _fallbackTexture() {
   return t;
 }
 
-const _profAttrCache = new WeakMap();   // geometry → { prof, center, version, count } the attribute was built for
+const _profAttrCache = new WeakMap();   // geometry → { prof, center, version, count } the attribute was built for, and `raw`: V before any joint fit
 /** Set the shader's per-vertex `profV` (exact profile V); no-op when current. */
 export function setProfileAttr(geometry, prof, center) {
   const pos = geometry && geometry.attributes.position;
   if (!pos || !prof || !prof.sDist) return;
   const c = _profAttrCache.get(geometry);
-  if (c && c.prof === prof && c.cx === center.x && c.cy === center.y && c.cz === center.z
-      && c.version === pos.version && c.count === pos.count && geometry.attributes.profV) return;
+  const same = c && c.prof.sTris === prof.sTris && c.cx === center.x && c.cy === center.y && c.cz === center.z
+      && c.version === pos.version && c.count === pos.count;
+  if (same && c.prof === prof && geometry.attributes.profV) return;
   let attr = geometry.getAttribute('profV');
   if (!attr || attr.array.length !== pos.count) {
     attr = new THREE.BufferAttribute(new Float32Array(pos.count), 1);
     geometry.setAttribute('profV', attr);
   }
   const a = attr.array;
-  for (let i = 0; i < pos.count; i++) {
-    a[i] = sampleProfileSurface(prof, pos.getX(i) - center.x, pos.getY(i) - center.y, pos.getZ(i) - center.z);
+  // A joint fit only scales and shifts V, so a refit reuses the slow surface lookup.
+  const k = prof.vScale ?? 1, shift = prof.vShift ?? 0;
+  const raw = same ? c.raw : new Float32Array(pos.count);
+  // Preview meshes repeat each point about six times: look it up once.
+  const first = same ? null : new QuantizedPointMap(1e4, Math.min(Math.ceil(pos.count / 4), 1 << 22));
+  if (!same) for (let i = 0; i < pos.count; i++) {
+    const j = first.getOrSet(pos.getX(i), pos.getY(i), pos.getZ(i), i);
+    if (j !== i) { raw[i] = raw[j]; continue; }
+    raw[i] = (sampleProfileSurface(prof, pos.getX(i) - center.x, pos.getY(i) - center.y, pos.getZ(i) - center.z) - shift) / k;
   }
+  for (let i = 0; i < pos.count; i++) a[i] = raw[i] * k + shift;
   attr.needsUpdate = true;
-  _profAttrCache.set(geometry, { prof, cx: center.x, cy: center.y, cz: center.z, version: pos.version, count: pos.count });
+  _profAttrCache.set(geometry, { prof, raw, cx: center.x, cy: center.y, cz: center.z, version: pos.version, count: pos.count });
 }
 
 // One float texture per profile grid (profileV.js), made on first use.

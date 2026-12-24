@@ -407,7 +407,7 @@ export function fitProfileToJoints(prof, seatZ, topZ, tile, seatV) {
   for (let i = 0; i < out.length; i += 4) out[i] = seatV + (data[i] - vSeat) * k;
   let sDist = prof.sDist;
   if (sDist) { sDist = new Float32Array(sDist); for (let i = 0; i < sDist.length; i++) sDist[i] = seatV + (sDist[i] - vSeat) * k; }
-  return { ...prof, data: out, sDist };
+  return { ...prof, data: out, sDist, vScale: k, vShift: seatV - vSeat * k };
 }
 
 // Keyed by the shared sTris array: joint-fitted copies reuse the index, a worker's cloned profile rebuilds it.
@@ -432,10 +432,25 @@ function surfIndex(p) {
     for (let k = 0; k < 3; k++) m = Math.max(m, Math.abs(P[a + k] - P[b + k]), Math.abs(P[a + k] - P[c + k]));
     ext3 += m;
   }
-  let h = Math.max(1.5 * ext3 / Math.max(nt, 1), diag / 256, 1e-6);
+  const hMean = Math.max(1.5 * ext3 / Math.max(nt, 1), diag / 256, 1e-6);
+  // Long triangles would make hMean one huge cell holding them all; use finer cells while the lists stay small.
+  let h = Math.min(hMean, Math.max(diag / 48, 1e-6));
   const dimsFor = (s) => ext.map(e => Math.max(1, Math.floor(e / s) + 1));
+  const lo = [x0, y0, z0];
+  const entries = (s) => {
+    let n = 0;
+    for (let t = 0; t < nt; t++) {
+      const a = T[t * 3] * 3, b = T[t * 3 + 1] * 3, c = T[t * 3 + 2] * 3;
+      let m = 1;
+      for (let k = 0; k < 3; k++) {
+        m *= Math.floor((Math.max(P[a + k], P[b + k], P[c + k]) - lo[k]) / s) - Math.floor((Math.min(P[a + k], P[b + k], P[c + k]) - lo[k]) / s) + 1;
+      }
+      n += m;
+    }
+    return n;
+  };
   let dims = dimsFor(h);
-  while (dims[0] * dims[1] * dims[2] > 4e6) { h *= 1.25; dims = dimsFor(h); }
+  while (dims[0] * dims[1] * dims[2] > 4e6 || (h < hMean && entries(h) > 4e6)) { h *= 1.25; dims = dimsFor(h); }
   const [nx, ny, nzc] = dims;
   const cellsN = nx * ny * nzc;
   const ci = (v, lo, n) => Math.min(n - 1, Math.max(0, Math.floor((v - lo) / h)));
@@ -467,10 +482,13 @@ export function sampleProfileSurface(p, x, y, z) {
   const cx = Math.min(nx - 1, Math.max(0, Math.floor((x - ix.x0) / h)));
   const cy = Math.min(ny - 1, Math.max(0, Math.floor((y - ix.y0) / h)));
   const cz = Math.min(nz - 1, Math.max(0, Math.floor((z - ix.z0) / h)));
+  // Distance to the nearest side of the point's own cell that has cells beyond it.
+  const side = (d, c, n) => Math.min(c > 0 ? d - c * h : Infinity, c < n - 1 ? (c + 1) * h - d : Infinity);
+  const gap = Math.max(0, Math.min(side(x - ix.x0, cx, nx), side(y - ix.y0, cy, ny), side(z - ix.z0, cz, nz)));
   const rMax = Math.max(nx, ny, nz);
   let best = Infinity, bt = -1, bu = 0, bv = 0;
   for (let r = 0; r <= rMax; r++) {
-    if (bt >= 0 && Math.sqrt(best) <= (r - 1) * h) break;   // ring r lies >= (r-1)*h away
+    if (bt >= 0 && Math.sqrt(best) <= (r - 1) * h + gap) break;   // ring r lies at least this far away
     const zlo = Math.max(0, cz - r), zhi = Math.min(nz - 1, cz + r);
     const ylo = Math.max(0, cy - r), yhi = Math.min(ny - 1, cy + r);
     const xlo = Math.max(0, cx - r), xhi = Math.min(nx - 1, cx + r);
