@@ -10,5 +10,6 @@
 - [x] Long comments break the one-line rule: `displacement.js:238-245`, `navCube.js:6-16`, `viewer.js:1055-1058`, `mapping.js:59-64` (`modularFits`), `profileV.js` (`sampleProfileSurface`, `surfIndex`), `personal.js:512-515` (`fitAxis`), `previewMaterial.js` (`setProfileAttr`).
 - [x] Add tests: `sampleProfileSurface`, `fitAxis`, and `modularFits` at non-zero quarter turns (`tests/modular.test.mjs` only covers rotation 0).
 - [x] [opus] Check `setProfileAttr` speed: it runs a nearest-triangle search per vertex on the main thread each time the profile changes, which may freeze large previews.
+- [ ] `js/main.js:7178` (2f3cd97): the swap fix restores the cylinder axis only for the active layer. Other layers keep the old model's `cylinderCenterX/Y` and `cylinderRadius` in `L.settings`, and `_previewLayers()` (2821) uses them. With two cylindrical layers and a set axis, switching A→B textures B's inactive layer around A's axis, and activating that layer loads A's axis into the sidebar. `e.cyl` (7129) also saves only the active layer's axis. Extend `tests/modelSwap.test.mjs` to a second layer.
 
 ## Tasks
