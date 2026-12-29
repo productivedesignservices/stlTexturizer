@@ -2645,6 +2645,13 @@ function _newLayer(opts = {}) {
   };
 }
 
+/** Clear the cylinder axis on the sidebar and every layer: it belongs to the old mesh. */
+function _resetCylinderAxes() {
+  const none = { cylinderCenterX: null, cylinderCenterY: null, cylinderRadius: null };
+  Object.assign(settings, none);
+  for (const L of layers) L.settings = { ...L.settings, ...none };
+}
+
 /** Copy the live sidebar state into layers[activeLayer]. */
 function _storeActiveLayer() {
   const L = layers[activeLayer];
@@ -3209,9 +3216,7 @@ function handlePlaceOnFaceClick(e) {
   currentBounds = computeBounds(currentGeometry);
   _mapFrame = null; // a shared texture frame belongs to the model it was made for
   // Geometry rotated — cylinder axis settings tied to old XY are stale.
-  settings.cylinderCenterX = null;
-  settings.cylinderCenterY = null;
-  settings.cylinderRadius  = null;
+  _resetCylinderAxes();
   _cylSilhouetteCanvas = null;
   _cylSilhouetteGeometry = null;
   _cylSilhouetteAnchor = null;
@@ -3959,9 +3964,7 @@ async function handleModelFile(file, stepSettings = null) {
     // Fresh model → reset cylinder axis to AABB defaults so the gizmo lands on
     // a sensible starting point. (Project snapshot restore overrides this
     // afterwards if it has explicit cylinderCenterX/Y/radius values.)
-    settings.cylinderCenterX = null;
-    settings.cylinderCenterY = null;
-    settings.cylinderRadius  = null;
+    _resetCylinderAxes();
     _cylSilhouetteCanvas = null;
     _cylSilhouetteGeometry = null;
     _cylSilhouetteAnchor = null;
@@ -7126,7 +7129,10 @@ function _captureActiveModel() {
   e.stl = _geometryToBinarySTL(currentGeometry, true);
   e.pose = currentPoseRot.toArray();
   e.refineLength = settings.refineLength;
-  e.cyl = { x: settings.cylinderCenterX, y: settings.cylinderCenterY, r: settings.cylinderRadius };
+  e.cyl = Object.fromEntries(layers.map((L, i) => {
+    const s = i === activeLayer ? settings : L.settings;
+    return [L.id, { x: s.cylinderCenterX, y: s.cylinderCenterY, r: s.cylinderRadius }];
+  }));
   e.paint = paintTree ? paintTree.serialize({ leafCov: true }) : null;
 }
 
@@ -7174,11 +7180,12 @@ async function _swapModel(id) {
       if (!paintTree.deserialize(e.paint)) console.warn('Saved paint does not match the model');
       _syncTreeLayers();
     }
+    // Before the layer restore, which copies the active layer's axis to the sidebar.
+    for (const L of layers) {
+      const c = e.cyl?.[L.id];
+      L.settings = { ...L.settings, cylinderCenterX: c?.x ?? null, cylinderCenterY: c?.y ?? null, cylinderRadius: c?.r ?? null };
+    }
     _materialiseActiveLayer();
-    // After the layer restore: its snapshot still holds the previous model's axis.
-    settings.cylinderCenterX = e.cyl?.x ?? null;
-    settings.cylinderCenterY = e.cyl?.y ?? null;
-    settings.cylinderRadius  = e.cyl?.r ?? null;
     updateCylinderUIVisibility();
     _renderLayerStrip();
     refreshExclusionOverlay();
@@ -7294,11 +7301,15 @@ function _restoreProjectModels(unzipped, data) {
   if (saved.length < 2 || !saved.some(it => it.id === rec.active)) return;
   const idMap = new Map();
   (rec.layerIds || []).forEach((old, k) => { if (layers[k]) idMap.set(old, layers[k].id); });
+  const newId = id => (idMap.has(+id) ? idMap.get(+id) : +id);
   _models.items = saved.map((it) => {
     let paint = null;
     const p = it.paint && PaintTree.fromJSON(it.paint);
-    if (p) { p.layerIds = p.layerIds.map(id => (idMap.has(id) ? idMap.get(id) : id)); paint = p; }
-    return { id: it.id, name: it.id === rec.active ? currentStlName : it.name, stl: unzipped[it.file], pose: it.pose, refineLength: it.refineLength, cyl: it.cyl, paint };
+    if (p) { p.layerIds = p.layerIds.map(newId); paint = p; }
+    // Older projects saved one axis, the active layer's.
+    const cyl = it.cyl && 'x' in it.cyl ? { [layers[activeLayer].id]: it.cyl }
+      : Object.fromEntries(Object.entries(it.cyl || {}).map(([id, c]) => [newId(id), c]));
+    return { id: it.id, name: it.id === rec.active ? currentStlName : it.name, stl: unzipped[it.file], pose: it.pose, refineLength: it.refineLength, cyl, paint };
   });
   _models.activeId = rec.active;
   _models.nextId = Math.max(...saved.map(it => it.id)) + 1;
